@@ -1,9 +1,6 @@
 # Galgame tools
 
-Utilities for visual novels. Each project README lists its requirements and commands.
+Tools and agent skills for visual novels.
 
-| Project | What it does |
-| --- | --- |
-| [NNN Voice Continue](nnn-voice-continue/README.md) | Generates dialogue voice-continuation patches for supported NNN engine games. |
-| [JINKI -Unlimited- Gallery](jinki-unlimited-gallery/README.md) | Generates the CG and replay gallery patch for the supported Windows release. |
-| [JINKI -Unlimited- Voice Continue](jinki-unlimited-voice-continue/README.md) | Generates the dialogue voice-continuation patch for the supported Windows release. |
+- [Patches](patches/README.md) lists the patch projects and links to their build instructions.
+- [Skills](skills/README.md) lists the reusable Galgame workflows and their entry points.

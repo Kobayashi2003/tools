@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>音声一覧</title>
+<script>
+__AUDIO_INDEX_THEME_JS__
+</script>
+<style>
+__AUDIO_INDEX_CSS__
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div><h1 id="heading">音声一覧</h1><p id="updated" class="meta"></p></div>
+  <label class="theme-field">
+    <span>テーマ</span>
+    <select class="field-select" id="theme">
+      <option value="system">システムに合わせる</option>
+      <option value="light">ライト</option>
+      <option value="dark">ダーク</option>
+    </select>
+  </label>
+</div></header>
+<main class="wrap">
+  <div class="controls">
+    <label class="search">検索<input id="query" type="search" placeholder="作品名・商品名・品番・入手先など"></label>
+    <label id="company-filter" hidden>メーカー<select class="field-select" id="company"><option value="">すべてのメーカー</option></select></label>
+    <label>作品<select class="field-select" id="work"><option value="">すべての作品</option></select></label>
+    <label>優先度<select class="field-select" id="priority"><option value="">指定なし</option></select></label>
+    <label>分類<select class="field-select" id="category"><option value="">すべての分類</option></select></label>
+    <button id="copy-visible" type="button">音源リンクを一括コピー</button>
+    <button id="refresh-visible" type="button" hidden>販売状況を更新</button>
+    <button id="expand" type="button">詳細をすべて開く</button>
+  </div>
+  <div class="stats" id="stats" role="group" aria-label="状態で絞り込む" aria-describedby="filter-hint">
+    <div id="filter-actions" class="filter-row">
+      <button id="all-filters" type="button" data-filter="all">すべて<strong></strong></button>
+      <span id="filter-hint" class="meta filter-hint">各グループの条件を満たす商品を表示</span>
+    </div>
+    <div id="filter-acquisition" class="filter-row" data-filter-band></div>
+    <div id="filter-context" class="filter-row" data-filter-band></div>
+    <div id="filter-custom" class="filter-row" data-filter-band></div>
+  </div>
+  <div class="workspace">
+    <section class="results" aria-label="一覧">
+      <output id="count" aria-live="polite"></output>
+      <div class="entries-view" id="entries-view">
+        <div id="entries"></div>
+        <div id="empty" hidden><p id="empty-message">条件に合う商品がありません。</p><button id="clear" type="button">絞り込みを解除</button></div>
+      </div>
+    </section>
+    <section id="detail-pane" class="detail-pane" aria-label="商品詳細"></section>
+  </div>
+</main>
+<div id="toast" role="status" hidden></div>
+<dialog id="manual" aria-labelledby="manual-label"><form method="dialog">
+  <label id="manual-label" for="manual-text">以下の内容をコピーしてください</label>
+  <textarea id="manual-text" readonly></textarea><button>閉じる</button>
+</form></dialog>
+<dialog id="offer-panel" aria-labelledby="offer-title">
+  <div class="offer-header">
+    <h2 id="offer-title">販売状況の更新</h2>
+    <button type="button" id="offer-close">閉じる</button>
+  </div>
+  <div class="offer-body" data-offer-stage="select">
+    <fieldset><legend>確認範囲</legend><div id="offer-scopes"></div></fieldset>
+    <label class="offer-market-field">販売先 <select class="field-select" id="offer-market"></select></label>
+    <div class="offer-footer">
+      <p class="meta" id="offer-selection-note" role="status"></p>
+      <button class="offer-primary" type="button" id="offer-start">確認を開始</button>
+    </div>
+  </div>
+  <div class="offer-body" data-offer-stage="running" hidden>
+    <div class="offer-progress-label">
+      <p id="offer-running-text" role="status"></p><span class="meta" id="offer-progress-count"></span>
+    </div>
+    <progress id="offer-progress" aria-label="確認の進み具合"></progress>
+    <div class="offer-footer">
+      <p class="meta">中止しても、確認済みの結果は保存されます。</p>
+      <button type="button" id="offer-reconnect" hidden>再接続</button>
+      <button type="button" id="offer-back" hidden>範囲を選び直す</button>
+      <button type="button" id="offer-stop">確認を中止</button>
+    </div>
+  </div>
+  <div class="offer-body" data-offer-stage="result" hidden>
+    <h3 id="offer-result-title"></h3>
+    <p class="meta" id="offer-result-summary" role="status"></p>
+    <details id="offer-changed" class="offer-result-section" open>
+      <summary>変更あり <span id="offer-changed-count"></span></summary><ul id="offer-changed-rows"></ul>
+    </details>
+    <details id="offer-paused" class="offer-result-section" open hidden>
+      <summary>アクセス制限で確認を保留 <span id="offer-paused-count"></span></summary>
+      <ul id="offer-paused-rows"></ul>
+    </details>
+    <details id="offer-unconfirmed" class="offer-result-section" open>
+      <summary>確認できなかったリンク <span id="offer-unconfirmed-count"></span></summary><ul id="offer-unconfirmed-rows"></ul>
+    </details>
+    <p class="meta" id="offer-stable"></p>
+    <p class="note status-stale" id="offer-result-error" role="status" hidden></p>
+    <div class="offer-footer">
+      <button type="button" id="offer-again">別の範囲を確認</button>
+      <button type="button" id="offer-retry">確認できなかったリンクを再試行</button>
+    </div>
+  </div>
+</dialog>
+<script id="index-data" type="application/json">__AUDIO_INDEX_DATA__</script>
+<script id="index-rates" type="application/json">__AUDIO_INDEX_RATES__</script>
+<script id="index-captions" type="application/json">__AUDIO_INDEX_CAPTIONS__</script>
+<script id="index-refresh" type="application/json">__AUDIO_INDEX_REFRESH__</script>
+<script>
+__AUDIO_INDEX_JS__
+</script>
+<script>
+"use strict";
+__OFFER_UI_JS__
+</script>
+<script>
+indexTheme.bind(document.getElementById("theme"));
+try {
+  init(JSON.parse($("index-data").textContent));
+} catch {
+  $("empty-message").textContent = "一覧を表示できません。HTMLを再生成してください。";
+  $("clear").hidden = true;
+  $("empty").hidden = false;
+}
+</script>
+</body>
+</html>
