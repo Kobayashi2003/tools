@@ -12,10 +12,10 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import requests
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
@@ -49,6 +49,7 @@ from .engine.views import (
     recent,
     recent_count,
 )
+from .library import archive, archive_hash, artists
 from .library.layout import clean_group, preview, regrouped
 from .library.thumbs import Thumbs
 from .sources.fanbox import SessionRejected
@@ -183,6 +184,50 @@ class LinkKey(BaseModel):
 class MoveGroup(BaseModel):
     source: str = Field(alias="from", min_length=1, max_length=1000)
     to: str = Field(max_length=1000)
+
+
+class ArchiveRoot(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    label: str = Field(default="", max_length=200)
+
+
+class ArchivePost(BaseModel):
+    creator_id: str = Field(min_length=1, max_length=100)
+    post_id: str = Field(min_length=1, max_length=100)
+
+
+class ArchiveScan(BaseModel):
+    root_ids: list[int] | None = Field(default=None, min_length=1, max_length=1000)
+    creator_ids: list[str] | None = Field(default=None, min_length=1, max_length=10000)
+    posts: list[ArchivePost] | None = Field(default=None, min_length=1, max_length=100000)
+    rematch: bool = False
+
+
+class ArchivePick(ArchivePost):
+    root_id: int
+    relative_path: str = Field(min_length=1, max_length=4096)
+
+
+class ArchiveRevision(ArchivePost):
+    revision: int = Field(ge=0)
+    path: str | None = Field(default=None, max_length=4096)
+
+
+class ArchiveApply(BaseModel):
+    items: list[ArchivePick] = Field(min_length=1, max_length=100000)
+
+
+class ArchiveUnlink(BaseModel):
+    items: list[ArchiveRevision] = Field(min_length=1, max_length=100000)
+
+
+class ArchiveCheck(BaseModel):
+    items: list[ArchivePost] = Field(min_length=1, max_length=100000)
+
+
+class NewArtist(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    creator_ids: list[str] = Field(min_length=1, max_length=100)
 
 
 def _not_found(e: KeyError) -> HTTPException:
@@ -609,6 +654,8 @@ def create_app(data_dir: Path, start_engine: bool = True) -> FastAPI:
 
     @app.post("/api/jobs")
     def add_job(body: JobRequest):
+        if body.kind in ("archive_scan", "archive_hash"):
+            raise HTTPException(400, "Start archive jobs from the Local archive page")
         ids = body.creator_ids or ([body.creator_id] if body.creator_id else [None])
         if body.kind in ("sync", "download") and ids == [None]:
             ids = [
@@ -860,6 +907,190 @@ def create_app(data_dir: Path, start_engine: bool = True) -> FastAPI:
             raise HTTPException(400, "This plan has already been executed")
         return {"job": runner.enqueue("migration", row["creator_id"], {"plan_id": plan_id})}
 
+    # ---------------- local archive ----------------
+
+    @app.get("/api/archive/roots")
+    def archive_roots():
+        return archive.list_roots(ctx)
+
+    @app.post("/api/archive/roots")
+    def add_archive_root(body: ArchiveRoot):
+        try:
+            return archive.add_root(ctx, body.path, body.label)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.patch("/api/archive/roots/{root_id}")
+    def edit_archive_root(root_id: int, body: ArchiveRoot):
+        try:
+            return archive.update_root(ctx, root_id, body.path, body.label)
+        except KeyError as e:
+            raise _not_found(e) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.delete("/api/archive/roots/{root_id}")
+    def delete_archive_root(root_id: int):
+        try:
+            archive.remove_root(ctx, root_id)
+        except KeyError as e:
+            raise _not_found(e) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        return {"ok": True}
+
+    @app.get("/api/archive/records")
+    def archive_records(
+        creator: Annotated[list[str] | None, Query()] = None, post: str | None = None
+    ):
+        if post and (not creator or len(creator) != 1):
+            raise HTTPException(400, "Choose one account to look up a post")
+        return archive.list_records(
+            ctx,
+            creator,
+            [{"creator_id": creator[0], "post_id": post}] if post and creator else None,
+        )
+
+    @app.get("/api/archive/scans")
+    def archive_scans():
+        return _jobs(
+            ctx.db.all("SELECT * FROM jobs WHERE kind='archive_scan' ORDER BY id DESC LIMIT 50")
+        )
+
+    @app.post("/api/archive/check")
+    def check_archives(body: ArchiveCheck):
+        try:
+            return archive.list_records(
+                ctx,
+                post_keys=[
+                    {"creator_id": post.creator_id, "post_id": post.post_id} for post in body.items
+                ],
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/archive/hash-checks")
+    def queue_archive_hash(body: ArchiveCheck):
+        posts: list[archive.PostKey] = [
+            {"creator_id": item.creator_id, "post_id": item.post_id} for item in body.items
+        ]
+        try:
+            archive._scope(None, posts)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        return {"job": runner.enqueue("archive_hash", params={"posts": posts})}
+
+    @app.get("/api/archive/hash-checks/{job_id}")
+    def archive_hash_result(job_id: int):
+        row = ctx.db.one("SELECT * FROM jobs WHERE id=? AND kind='archive_hash'", (job_id,))
+        if row is None:
+            raise HTTPException(404, "No such archive hash check")
+        job = _jobs([row])[0]
+        job["result"] = archive_hash.get_result(ctx, job_id) if row["status"] == "done" else None
+        return job
+
+    @app.post("/api/archive/scans")
+    def queue_archive_scan(body: ArchiveScan):
+        if body.rematch and not (body.posts or body.creator_ids):
+            raise HTTPException(400, "Choose accounts or posts to rematch")
+        roots = {row["id"] for row in archive.list_roots(ctx)}
+        if not roots or (body.root_ids and not set(body.root_ids) <= roots):
+            raise HTTPException(400, "Choose configured archive roots")
+        return {"job": runner.enqueue("archive_scan", params=body.model_dump(exclude_none=True))}
+
+    def archive_job(job_id: int):
+        row = ctx.db.one("SELECT * FROM jobs WHERE id=? AND kind='archive_scan'", (job_id,))
+        if row is None:
+            raise HTTPException(404, "No such archive scan")
+        return row
+
+    @app.get("/api/archive/scans/{job_id}")
+    def get_archive_scan(job_id: int):
+        row = archive_job(job_id)
+        job = _jobs([row])[0]
+        job["preview"] = archive.get_preview(ctx, job_id) if row["status"] == "done" else None
+        return job
+
+    @app.post("/api/archive/scans/{job_id}/apply")
+    def apply_archive_scan(job_id: int, body: ArchiveApply):
+        if archive_job(job_id)["status"] != "done":
+            raise HTTPException(409, "Wait for the scan to finish before saving matches")
+        try:
+            return archive.apply(
+                ctx,
+                job_id,
+                [
+                    {
+                        "creator_id": item.creator_id,
+                        "post_id": item.post_id,
+                        "root_id": item.root_id,
+                        "relative_path": item.relative_path,
+                    }
+                    for item in body.items
+                ],
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/archive/unlink")
+    def unlink_archive_posts(body: ArchiveUnlink):
+        items: list[archive.Unlink] = []
+        for item in body.items:
+            selection: archive.Unlink = {
+                "creator_id": item.creator_id,
+                "post_id": item.post_id,
+                "revision": item.revision,
+            }
+            if item.path is not None:
+                selection["path"] = item.path
+            items.append(selection)
+        try:
+            return archive.unlink(ctx, items)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    # ---------------- artists ----------------
+
+    @app.get("/api/artists")
+    def artist_list():
+        return artists.list_artists(ctx)
+
+    @app.post("/api/artists")
+    def add_artist(body: NewArtist):
+        try:
+            return artists.create_artist(ctx, body.name, body.creator_ids)
+        except KeyError as e:
+            raise _not_found(e) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/artists/{artist_id}")
+    def get_artist(artist_id: int, service: str | None = None, limit: int = 100, offset: int = 0):
+        try:
+            return artists.artist_detail(ctx, artist_id, service, limit, offset)
+        except KeyError as e:
+            raise _not_found(e) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.put("/api/artists/{artist_id}/accounts/{creator_id}")
+    def link_artist_account(artist_id: int, creator_id: str):
+        try:
+            return artists.link_account(ctx, artist_id, creator_id)
+        except KeyError as e:
+            raise _not_found(e) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.delete("/api/artists/{artist_id}/accounts/{creator_id}")
+    def unlink_artist_account(artist_id: int, creator_id: str):
+        try:
+            return artists.unlink_account(ctx, artist_id, creator_id)
+        except KeyError as e:
+            raise _not_found(e) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
     # ---------------- thumbnails ----------------
 
     thumbs = Thumbs(ctx)
@@ -868,10 +1099,9 @@ def create_app(data_dir: Path, start_engine: bool = True) -> FastAPI:
     def thumb(cid: str, pid: str):
         path = thumbs.get(cid, pid)
         if path is None:
-            return Response(status_code=404, headers={"Cache-Control": "max-age=3600"})
-        return FileResponse(
-            path, media_type="image/jpeg", headers={"Cache-Control": "max-age=604800"}
-        )
+            return Response(status_code=404, headers={"Cache-Control": "no-cache"})
+        cache = "no-cache" if path != thumbs.path(cid, pid) else "max-age=604800"
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": cache})
 
     # ---------------- static ----------------
 

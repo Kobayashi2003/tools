@@ -131,6 +131,10 @@ class Discord:
     def _size(self) -> int:
         return max(1, min(int(self.config.page_size), 100))
 
+    def recent_through(self, message_id: str) -> list[dict]:
+        """The latest page at the cache's edge, including the edge itself."""
+        return self._page(before=str(int(message_id) + 1))
+
     def newer_than(self, message_id: str, max_messages: int = 0, on_page=None) -> list[dict]:
         """Everything posted after `message_id`, oldest first.
 

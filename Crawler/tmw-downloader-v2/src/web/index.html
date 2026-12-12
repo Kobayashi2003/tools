@@ -34,12 +34,6 @@
     </label>
 
     <div class="acts">
-      <button id="marks-open" class="act narrow-only" title="Bookmarks (3)">
-        Bookmarks <span id="marks-count" class="tally mark"></span>
-      </button>
-      <button id="grabs-open" class="act narrow-only" title="Downloads (2)">
-        Downloads <span id="grabs-count" class="tally"></span>
-      </button>
       <button id="sync" class="act" title="Ask Discord for anything newer">Refresh</button>
       <button id="fetch-open" class="act" title="Read more of the channel">Fetch</button>
       <button id="help-open" class="act icon" title="Keyboard shortcuts (?)"
@@ -48,11 +42,6 @@
   </div>
 
   <div class="bar-inner tools">
-    <div class="seg" id="source" role="group" aria-label="Where the files are">
-      <button class="chip" data-value="">All</button>
-      <button class="chip" data-value="hosted">Hosted</button>
-      <button class="chip" data-value="external">Elsewhere</button>
-    </div>
     <div class="seg" id="have" role="group" aria-label="Whether you have it">
       <button class="chip" data-value="">Any</button>
       <button class="chip" data-value="no">Not fetched</button>
@@ -60,19 +49,30 @@
       <button class="chip" data-value="failed">Failed</button>
     </div>
     <label class="switch"><input type="checkbox" id="saved-only"><span>Bookmarked</span></label>
+    <div class="tools-tail">
+      <div class="seg" id="sort" role="group" aria-label="Order">
+        <button class="chip" data-value="new">Newest</button>
+        <button class="chip" data-value="old">Oldest</button>
+        <button class="chip" data-value="love">Most ♥</button>
+      </div>
+      <div class="counts" id="counts"></div>
+    </div>
+    <div class="acts narrow-only" aria-label="Sidebar shortcuts">
+      <button id="marks-open" class="act" title="Bookmarks (3)">
+        Bookmarks <span id="marks-count" class="tally mark"></span>
+      </button>
+      <button id="grabs-open" class="act" title="Downloads (2)">
+        Downloads <span id="grabs-count" class="tally"></span>
+      </button>
+    </div>
+  </div>
+
+  <div class="bar-inner tools context-tools">
+    <div class="chips" id="chips" role="group" aria-label="Type" hidden></div>
     <span class="who-chip" id="who" hidden>rec. <b id="who-name"></b>
       <button id="who-clear" type="button" aria-label="Show every recommender" title="Show every recommender">×</button></span>
     <button id="reset" class="quiet-btn" hidden>Clear filters</button>
-    <span class="tools-gap"></span>
     <button id="get-shown" class="act primary" hidden></button>
-    <div class="seg" id="sort" role="group" aria-label="Order">
-      <button class="chip" data-value="new">Newest</button>
-      <button class="chip" data-value="old">Oldest</button>
-      <button class="chip" data-value="love">Most ♥</button>
-    </div>
-    <span class="tools-break" aria-hidden="true"></span>
-    <div class="chips" id="chips" role="group" aria-label="Type"></div>
-    <div class="counts" id="counts"></div>
   </div>
 
   <div class="bar-inner job" id="job" role="status" hidden>
@@ -110,6 +110,13 @@
     </div>
     <div class="dock-panel" data-tab="detail" role="tabpanel"><div id="dock-detail"></div></div>
     <div class="dock-panel" data-tab="queue" role="tabpanel" hidden>
+        <div class="dock-sub">
+          <div aria-live="polite">
+            <span id="archive-quota">Archive quota</span>
+            <span id="archive-reset" hidden></span>
+          </div>
+          <button id="quota-refresh" class="quiet-btn" type="button">Refresh quota</button>
+        </div>
       <div class="dock-sub"><span id="grabs-note"></span><button id="grabs-clear" class="quiet-btn">Clear finished</button></div>
       <div id="grabs-list" class="dock-list"></div>
     </div>
@@ -162,14 +169,14 @@
 </div>
 
 <div id="confirm" class="sheet" hidden>
-  <div class="sheet-card confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="sheet-head">
+      <h3 id="confirm-title">Review shown shares</h3>
+      <button type="button" id="confirm-cancel" class="quiet-btn">Close</button>
+    </div>
     <div class="sheet-body">
-      <h3 id="confirm-title" class="confirm-title"></h3>
-      <p id="confirm-text" class="fetch-note"></p>
-      <div class="fetch-go">
-        <button id="confirm-ok" class="act primary"></button>
-        <button id="confirm-cancel" class="act">Cancel</button>
-      </div>
+      <p id="confirm-text" class="fetch-line" role="status"></p>
+      <div id="confirm-books"></div>
     </div>
   </div>
 </div>

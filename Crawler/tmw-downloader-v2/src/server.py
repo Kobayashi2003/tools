@@ -44,6 +44,27 @@ def _scope(query: str) -> dict:
     return scope
 
 
+def _selections(raw: object) -> list[tuple[str, tuple[str, ...]]]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("choose at least one book")
+    shares = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("invalid share selection")
+        message = item.get("id")
+        books = item.get("book_ids")
+        if not isinstance(message, str) or not message.isdecimal() or message in shares:
+            raise ValueError("invalid or repeated share")
+        if (
+            not isinstance(books, list)
+            or not books
+            or not all(isinstance(k, str) and k for k in books)
+        ):
+            raise ValueError("choose at least one book from each submitted share")
+        shares[message] = tuple(dict.fromkeys(books))
+    return list(shares.items())
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "tmw-recommendations/2.0"
     channels: Channels
@@ -163,8 +184,13 @@ class Handler(BaseHTTPRequestHandler):
         payload = feed.payload(**scope)
         payload["channels"] = self._channels()
         payload["held"] = self._held(payload["posts"], feed)
-        # Seconds between two presses, so the page can say how long a batch takes.
-        payload["press_pause"] = feed.config.press_pause
+        taken = set(payload["taken"])
+        for job, summary in payload["held"].items():
+            if summary["complete"]:
+                taken.add(job)
+            else:
+                taken.discard(job)
+        payload["taken"] = sorted(taken)
         return payload
 
     def _held(self, posts, feed=None) -> dict:
@@ -179,15 +205,19 @@ class Handler(BaseHTTPRequestHandler):
         ledger = self.grabber.ledger
         if ledger is None:
             return {}
-        out, missing = {}, []
+        out, missing, incomplete = {}, [], []
         for post in posts:
-            entry = ledger.get(post.get("job"))
-            if entry:
-                out[post["job"]] = {"dir": entry.get("dir", ""), "n": len(entry.get("files") or [])}
-                if feed is not None and post["job"] not in feed.state.taken:
-                    missing.append(post["job"])
+            job = post["job"]
+            summary = ledger.summary(job)
+            if summary is None:
+                continue
+            out[job] = summary
+            if feed is not None and summary["complete"] != (job in feed.state.taken):
+                (missing if summary["complete"] else incomplete).append(job)
         if feed is not None and missing:
             feed.state.take(missing, True)
+        if feed is not None and incomplete:
+            feed.state.take(incomplete, False)
         return out
 
     # -- the crawl --------------------------------------------------------
@@ -384,46 +414,24 @@ class Handler(BaseHTTPRequestHandler):
             # Press, and say what came back, without fetching anything. The
             # claim stays live, so pressing Get afterwards costs no second press.
             try:
-                claim = self.grabber.press(feed, str(body.get("id") or ""))
+                claim = self.grabber.preview(feed, str(body.get("id") or ""))
             except Exception as exc:
                 self._json({"error": str(exc)}, 502)
                 return
-            self._json({"claim": claim.to_json()})
-
-        elif route == "/api/grab" and isinstance(body.get("ids"), list):
-            # Many at once, through the same queue as one: each still waits its
-            # turn, and the bot is pressed one job at a time, `press_pause` apart.
-            # A job already on disk or already queued is left out, never re-pressed.
-            queued, skipped = 0, 0
-            for message_id in (str(i) for i in body["ids"]):
-                rec = feed.post(message_id)
-                held = self.grabber.downloads.task(rec.job) if rec and rec.job else None
-                if (
-                    rec is None
-                    or not rec.job
-                    or rec.job in feed.state.taken
-                    or self.grabber.ledger.get(rec.job)
-                    or (held is not None and held.active)
-                ):
-                    skipped += 1
-                    continue
-                try:
-                    self.grabber.grab(feed, message_id)
-                except Exception:
-                    skipped += 1
-                    continue
-                queued += 1
-            self._json({"queued": queued, "skipped": skipped, "grabs": self.grabber.status()})
+            self._json({"claim": claim})
 
         elif route == "/api/grab":
             try:
-                task = self.grabber.grab(
-                    feed, str(body.get("id") or ""), force=bool(body.get("force"))
-                )
+                selections = _selections(body.get("selections"))
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+                return
+            try:
+                tasks = self.grabber.grab_selected(feed, selections)
             except Exception as exc:
                 self._json({"error": str(exc)}, 502)
                 return
-            self._json({"task": task.to_json(), "grabs": self.grabber.status()})
+            self._json({"queued": len(tasks), "grabs": self.grabber.status()})
 
         elif route == "/api/grab/cancel":
             self.grabber.downloads.cancel(str(body.get("job") or ""))
@@ -437,8 +445,16 @@ class Handler(BaseHTTPRequestHandler):
             self.grabber.downloads.forget_finished()
             self._json(self.grabber.status())
 
+        elif route == "/api/quota":
+            try:
+                updated = self.grabber.refresh_quota(feed)
+            except Exception as exc:
+                self._json({"error": str(exc)}, 502)
+                return
+            self._json(updated)
+
         elif route == "/api/reveal":
-            entry = self.grabber.ledger.get(str(body.get("job") or ""))
+            entry = self.grabber.ledger.summary(str(body.get("job") or ""))
             where = (entry or {}).get("dir") or str(self.feed.config.download_path)
             try:
                 _reveal(where)

@@ -1,15 +1,13 @@
 /* The download queue, from the page's side.
  *
- * Pressing Get does not download anything by itself: it puts the job in a queue
- * on the server, which presses the recommendation's button when it reaches it.
- * That indirection is the whole point -- a claim is one-time and expires in
- * about ten minutes, so twenty claims taken at once would be nineteen wasted.
+ * The page previews an archive share before queueing its selected books.
+ * Archive download links expire, so the worker requests them when needed.
  *
  * So this asks, then watches. It polls while anything is moving and stops when
  * nothing is, and it tells the cards what changed rather than redrawing the
  * feed itself. */
 
-import { $, alarm, copy, el, sizeBar, toast } from "./dom.js";
+import { $, alarm, el, sizeBar, toast } from "./dom.js";
 import { get, post } from "./net.js";
 import { state } from "./store.js";
 
@@ -27,22 +25,25 @@ const announce = (jobs) => { for (const hook of changeHooks) hook(jobs); };
 /* A job that finished put files on disk, and the card should say so at once. The
  * server has already recorded this; mirroring it is what makes the mark appear as
  * the last byte lands rather than on the next reload. */
-function landed(task) {
-  if (task.state !== "done") return;
-  const got = (task.files || []).filter((f) => f.state === "done" || f.state === "held");
-  // A job that answered with nothing but a link has nothing on disk to claim.
-  if (!got.length) return;
-  state.taken.add(task.job);
-  state.held.set(task.job, { dir: task.folder, n: got.length });
+function rememberHeld(job, held) {
+  if (!held || !state.index.some((post) => post.job === job)) return;
+  state.held.set(job, held);
+  if (held.complete) state.taken.add(job);
+  else state.taken.delete(job);
 }
 
 function adopt(data) {
   const before = state.jobState;
+  const oldPending = state.grabs.pending_books || [];
   state.grabs = data || { tasks: [], active: 0, queued: 0, failed: 0 };
   const now = new Map();
+  const disk = new Set();
   for (const task of state.grabs.tasks || []) {
     now.set(task.job, task.state);
-    landed(task);
+    rememberHeld(task.job, task.held);
+    for (const file of task.files || []) {
+      if (file.state === "done" || file.state === "held") disk.add(file.book_id);
+    }
   }
   state.jobState = now;
 
@@ -52,10 +53,25 @@ function adopt(data) {
   for (const [job, word] of now) if (before.get(job) !== word) moved.add(job);
   for (const job of before.keys()) if (!now.has(job)) moved.add(job);
   for (const task of state.grabs.tasks || []) if (task.state === "working") moved.add(task.job);
+  const pending = state.grabs.pending_books || [];
+  for (const [job, claim] of state.claims) {
+    for (const file of claim.files) {
+      if (!file.on_disk && disk.has(file.book_id)) {
+        file.on_disk = true;
+        moved.add(job);
+      }
+      if (pending.includes(file.book_id) !== oldPending.includes(file.book_id)) moved.add(job);
+    }
+    const n = claim.files.filter((file) => file.on_disk).length;
+    if (claim.held && n && !now.has(job)) {
+      rememberHeld(job, { ...claim.held, n, complete: n === claim.files.length });
+    }
+  }
 
   paintQueueRow();
   paintSheet();
   if (moved.size) announce([...moved]);
+  document.dispatchEvent(new Event("tmw:book-slots"));
   if (state.grabs.error && !state.grabs.active) alarm(state.grabs.error);
   return state.grabs;
 }
@@ -91,52 +107,52 @@ export async function checkGrabs() {
 
 /* ---------- acting ---------- */
 
-export async function grab(post_, { force = false } = {}) {
+export function quotaAvailable() {
+  const quota = state.grabs.quota;
+  if (!quota || (quota.resets_at && Date.parse(quota.resets_at) <= Date.now())) return null;
+  return Math.max(0, quota.remaining - (state.grabs.reserved_books || []).length);
+}
+
+export async function queueBooks(selections) {
   try {
-    const data = await post("api/grab", { id: post_.id, force });
+    const data = await post("api/grab", { selections });
     adopt(data.grabs);
     startPolling();
-    const task = data.task || {};
-    const name = task.title || post_.title || post_.job;
-    // A job the server finished on the spot never went near the bot: say that
-    // rather than "already done", which reads as though something was skipped.
-    toast(task.note === "already on disk" ? `${name} is already on disk`
-      : task.state === "queued" ? `Queued ${name}`
-      : `${name} is already ${task.state}`);
-    return task;
+    const n = new Set(selections.flatMap((item) => item.book_ids)).size;
+    toast(`Queued ${n} ${n === 1 ? "book" : "books"}`);
+    return true;
   } catch (err) {
-    alarm("Could not queue that one: " + err.message);
-    return null;
+    alarm("Could not queue the selection: " + err.message);
+    return false;
   }
 }
 
-/* Many at once. The server leaves out what is on disk or already queued, and
- * still presses one job at a time. */
-export async function grabMany(posts) {
-  try {
-    const data = await post("api/grab", { ids: posts.map((p) => p.id) });
-    adopt(data.grabs);
-    startPolling();
-    toast(`Queued ${data.queued}${data.skipped ? ` · ${data.skipped} already on disk or queued` : ""}`);
-    return data;
-  } catch (err) {
-    alarm("Could not queue them: " + err.message);
-    return null;
+export async function grab(post_, { previewOnly = false } = {}) {
+  const claim = await peek(post_);
+  if (!claim) return;
+  const [file] = claim.files;
+  if (!previewOnly && claim.files.length === 1 && !file.on_disk && quotaAvailable() !== 0
+      && !state.grabs.pending_books?.includes(file.book_id)) {
+    if (await queueBooks([{ id: post_.id, book_ids: [file.book_id] }])) return;
   }
+  document.dispatchEvent(new CustomEvent("tmw:choose-books", { detail: post_.id }));
 }
 
 /* Press the button and say what is behind it, without fetching. The claim
  * stays live on the server, so a Get straight afterwards costs no second
  * press -- which matters, because presses are rate-limited and counted. */
-export async function peek(post_) {
+export async function peek(post_, { quiet = false } = {}) {
+  const channel = state.channel;
   try {
     const data = await post("api/peek", { id: post_.id });
-    const claim = data.claim || {};
+    if (channel !== state.channel) return null;
+    const claim = data.claim;
     state.claims.set(post_.job, claim);
+    rememberHeld(post_.job, claim.held);
     announce([post_.job]);
     return claim;
   } catch (err) {
-    alarm("The bot did not open that one: " + err.message);
+    if (!quiet && channel === state.channel) alarm("The bot did not open that one: " + err.message);
     return null;
   }
 }
@@ -232,20 +248,11 @@ function taskRow(task) {
     task.folder && task.files.length
       ? el("button", { class: "quiet-btn", text: "Open folder", onclick: () => reveal(task.job) })
       : null,
-    ...(task.links || []).map((url) => el("a", {
-      class: "quiet-btn", href: url, target: "_blank", rel: "noreferrer", text: "Open link",
-    })),
-    (task.links || []).length
-      ? el("button", { class: "quiet-btn", text: "Copy link", onclick: () => copy(task.links.join("\n"), "Link copied") })
-      : null,
   ]);
   return el("div", { class: "grab " + task.state, "data-job": task.job }, [
     head,
     task.size ? el("div", { class: "meter" }, [el("span", { style: `width:${Math.max(2, task.pct)}%` })]) : null,
     task.error ? el("div", { class: "why", text: task.error }) : null,
-    // An external job has no files of ours to list; what it has is a link, and
-    // the note is what the bot said about it.
-    !task.files.length && task.note ? el("div", { class: "note-text", text: task.note }) : null,
     ...task.files.map(fileRow),
     tools,
   ]);
@@ -254,10 +261,34 @@ function taskRow(task) {
 /* Rebuilt row by row: a task whose state did not change keeps its node, so the
  * list does not flicker under the pointer on every poll. */
 const drawnTasks = new Map();
+const quotaDate = new Intl.DateTimeFormat(undefined, {
+  month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+});
+
+function paintQuota() {
+  const quota = state.grabs.quota;
+  const reset = quota?.resets_at && new Date(quota.resets_at);
+  const fresh = quota && (!reset || reset.getTime() > Date.now());
+  $("#archive-quota").textContent = fresh
+    ? `Archive · ${quota.remaining} / ${quota.limit} books left`
+    : "Archive quota";
+  const resetLabel = $("#archive-reset");
+  resetLabel.hidden = !(fresh && reset);
+  resetLabel.textContent = fresh && reset ? `Resets ${quotaDate.format(reset)}` : "";
+}
+
+export async function refreshQuota() {
+  const button = $("#quota-refresh");
+  button.disabled = true;
+  try { adopt(await post("api/quota", {})); }
+  catch (err) { alarm("Could not check archive quota: " + err.message); }
+  finally { button.disabled = false; }
+}
 
 export function paintSheet() {
   const box = $("#grabs-list");
   if (!box) return;
+  paintQuota();
   const tasks = state.grabs.tasks || [];
   const { active, queued, failed } = state.grabs;
   $("#grabs-note").textContent = [
@@ -272,7 +303,7 @@ export function paintSheet() {
       box.replaceChildren(el("div", { class: "empty-state" }, [
         el("span", { class: "es-mark", text: "↓" }),
         el("span", { class: "es-t", text: "Nothing queued" }),
-        el("span", { class: "es-h", text: "Press Get on a card, or d on the chosen one. Jobs wait here and the bot is asked for them one at a time." }),
+        el("span", { class: "es-h", text: "Use Get or Choose books on a card to add books to the queue." }),
       ]));
     }
     return;

@@ -67,9 +67,9 @@
 .chips .count { margin-left: auto; color: var(--fg-3); }
 
 /* ---------------- rows ---------------- */
-.grid-head, .row-main { display: grid; grid-template-columns: 34px minmax(0, 1fr) 54px 72px 200px 36px; gap: 12px; align-items: center; padding: 0 12px 0 8px; }
+.grid-head, .row-main { display: grid; grid-template-columns: 34px minmax(0, 1fr) 78px 72px 200px 36px; gap: 12px; align-items: center; padding: 0 12px 0 8px; }
 /* Fanbox covers are 1200×630, so the thumbnail keeps that 1.9:1 shape. */
-.with-thumbs .grid-head, .with-thumbs .row-main { grid-template-columns: 34px 112px minmax(0, 1fr) 54px 72px 200px 36px; }
+.with-thumbs .grid-head, .with-thumbs .row-main { grid-template-columns: 34px 112px minmax(0, 1fr) 78px 72px 200px 36px; }
 .c-thumb { display: none; }
 .with-thumbs .c-thumb { display: block; line-height: 0; }
 .grid-head .c-thumb { line-height: inherit; }
@@ -156,6 +156,11 @@
 .pd-src > div { display: grid; grid-template-columns: 22px 100px minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .pd-src b { font-weight: 500; }
 .pd-src small { color: var(--fg-2); font-size: 12px; }
+.pd-archive { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); font-size: 13px; }
+.pd-archive h3 { margin: 0; font-size: 13px; }
+.pd-archive-path { display: block; margin: 0; overflow-wrap: anywhere; color: var(--fg-2); text-align: start; }
+.pd-archive summary { cursor: pointer; width: fit-content; color: var(--fg-2); }
+.pd-archive details .pd-archive-path { margin-top: 6px; }
 .pd-files { display: grid; gap: 8px; }
 .pd-files-head { display: flex; align-items: baseline; gap: 12px; font-size: 13px; font-weight: 600; }
 .pd-files-head .linkbtn { margin-left: auto; font-weight: 400; }
@@ -194,8 +199,8 @@ details.content summary:hover { color: var(--fg); }
 .drawer-body { flex: 1; overflow-y: auto; scrollbar-width: thin; container-type: inline-size; container-name: pane; }
 
 @container main (max-width: 1180px) {
-  .grid-head, .row-main { grid-template-columns: 34px minmax(0, 1fr) 54px 170px 36px; }
-  .with-thumbs .grid-head, .with-thumbs .row-main { grid-template-columns: 34px 96px minmax(0, 1fr) 54px 170px 36px; }
+  .grid-head, .row-main { grid-template-columns: 34px minmax(0, 1fr) 78px 170px 36px; }
+  .with-thumbs .grid-head, .with-thumbs .row-main { grid-template-columns: 34px 96px minmax(0, 1fr) 78px 170px 36px; }
   .with-thumbs .thumb:not(.big) { width: 96px; height: 50px; }
   .c-sub { display: none; }
   .pd-top { grid-template-columns: minmax(0, 1fr); }

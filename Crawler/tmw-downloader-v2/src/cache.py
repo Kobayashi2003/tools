@@ -14,6 +14,7 @@ from pathlib import Path
 # every page would spend the whole crawl rewriting the archive. Batched, with a
 # forced write whenever a unit of work finishes -- see `Feed.flush`.
 WRITE_EVERY = 15.0
+CACHE_VERSION = 2
 
 # Discord returns a great deal per message; these are the fields the parser and
 # the page actually read.
@@ -22,6 +23,8 @@ KEEP = (
     "type",
     "content",
     "author",
+    "application_id",
+    "components",
     "attachments",
     "reactions",
     "embeds",
@@ -79,6 +82,7 @@ class MessageCache:
         self.messages: dict[str, dict] = {}
         self._dirty = False
         self._saved_at = 0.0
+        self.needs_button_refresh = False
         self.load()
 
     def load(self) -> None:
@@ -91,6 +95,7 @@ class MessageCache:
             return
         for message in data.get("messages", []):
             self.messages[str(message["id"])] = message
+        self.needs_button_refresh = bool(self.messages) and data.get("version") != CACHE_VERSION
 
     def save(self, force: bool = False) -> None:
         """Write the archive out. Throttled unless forced: a crawl calls this
@@ -101,7 +106,7 @@ class MessageCache:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "version": 1,
+            "version": 1 if self.needs_button_refresh else CACHE_VERSION,
             "messages": [self.messages[i] for i in self.sorted_ids()],
         }
         # Written aside and moved into place: an interrupted run must not leave
@@ -134,6 +139,12 @@ class MessageCache:
 
     def all(self) -> list[dict]:
         return [self.messages[i] for i in self.sorted_ids()]
+
+    def refresh_buttons(self, messages: list[dict]) -> None:
+        """Restore button metadata once for the recent messages in a v1 cache."""
+        self.add(messages)
+        self.needs_button_refresh = False
+        self._dirty = True
 
     # Both edges are read on every payload; sorting 22k ids to look at one of
     # them was pure waste, and `max`/`min` answer in one pass.

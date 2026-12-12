@@ -6,17 +6,19 @@ a claim, and that a claim is what the download queue wants. Everything either
 side of it stays ignorant -- the feed knows nothing about downloading, and the
 queue knows nothing about Discord.
 
-A claim, once opened, is kept: a hosted session is good for about an hour and
-the reader counts every claim against a per-account limit, so looking at a job's
-files and then fetching them is one press, not two.
+A share list stays available for about an hour, so Look and Get can use the
+same response. The archive counts books when it issues their download URLs.
 """
 
 import threading
 
 from .download import Downloads, Task
 from .gateway import Gateway, GatewayError
-from .hosted import Claim, open_claim
+from .hosted import Archive, Claim
 from .ledger import Ledger
+from .parse import ARCHIVE_APP
+
+ARCHIVE_ENTRANCE = ("1545162007354024040", "1555117276125208586", "1555216828031307940")
 
 
 class Grabber:
@@ -27,8 +29,13 @@ class Grabber:
         self.feed_for = feed_for
         self.gateway = Gateway(config)
         self.ledger = Ledger(config.ledger_path)
-        self.downloads = Downloads(config, self.ledger, self._open_task, self._finished)
+        self.archive = Archive(config)
+        self.downloads = Downloads(
+            config, self.ledger, self.archive, self._open_task, self._finished
+        )
         self.lock = threading.RLock()
+        self._press_lock = threading.Lock()
+        self._queue_lock = threading.Lock()
         self._claims: dict[str, Claim] = {}
         # job -> (channel id, message id): where the button that opens it lives.
         self._where: dict[str, tuple] = {}
@@ -36,17 +43,14 @@ class Grabber:
     # -- pressing ---------------------------------------------------------
 
     def press(self, feed, message_id: str) -> Claim:
-        """Press one recommendation's button and read what comes back.
+        """Open a recommendation's list, reusing a live share if available."""
+        with self._press_lock:
+            return self._press(feed, message_id)
 
-        Reuses a claim that is still good. A claim is one-time and the reader
-        limits how many an account may hold, so pressing twice for the same job
-        is not merely wasteful -- it can be refused.
-        """
+    def _press(self, feed, message_id: str) -> Claim:
         rec = feed.post(message_id)
         if rec is None:
             raise LookupError("that recommendation is not in the archive")
-        if not rec.job:
-            raise LookupError("that post has no job on it")
         if feed.client is None:
             raise RuntimeError("this run is offline: start it without --offline")
 
@@ -62,9 +66,8 @@ class Grabber:
                 guild_id=feed.config.guild_id,
                 channel_id=feed.config.channel_id,
                 message_id=rec.message_id,
-                custom_id=rec.custom_id
-                or ("hosted_book_download" if rec.hosted else "third_party_download"),
-                application_id=rec.author_id,
+                custom_id=rec.custom_id,
+                application_id=rec.application_id,
             )
         except GatewayError as exc:
             # Which step failed matters: the gateway is Discord, the claim is
@@ -75,7 +78,7 @@ class Grabber:
         except Exception as exc:
             raise RuntimeError(f"the press was refused: {exc}") from exc
 
-        claim = open_claim(self.config, rec.job, reply)
+        claim = self.archive.open(rec.job, reply)
         if not claim.title:
             claim.title = rec.title or rec.job
         with self.lock:
@@ -93,48 +96,106 @@ class Grabber:
         feed = self.feed_for(channel_id) if channel_id else None
         if feed is None:
             raise RuntimeError("lost track of which channel this job came from")
-        # Force a fresh press: the held claim, if any, has gone stale.
-        with self.lock:
-            self._claims.pop(task.job, None)
         return self.press(feed, task.message_id)
 
     # -- queueing ---------------------------------------------------------
 
-    def grab(self, feed, message_id: str, force: bool = False) -> Task:
+    def grab(self, feed, message_id: str, selected: tuple[str, ...] | None = None) -> Task:
         """Queue a recommendation. The button is pressed when its turn comes."""
         rec = feed.post(message_id)
         if rec is None:
             raise LookupError("that recommendation is not in the archive")
-        if not rec.job:
-            raise LookupError("that post has no job on it")
         with self.lock:
             self._where[rec.job] = (feed.config.channel_id, rec.message_id)
         return self.downloads.queue(
-            rec.job, rec.message_id, rec.title or rec.job, feed.display_name, force=force
+            rec.job, rec.message_id, rec.title or rec.job, feed.display_name, selected=selected
         )
 
-    def _finished(self, task: Task) -> None:
-        """Tick the recommendation off once its files are down.
+    def preview(self, feed, message_id: str) -> dict:
+        claim = self.press(feed, message_id)
+        folder = self.downloads.folder_for("", feed.display_name, claim.job).parent
+        self.ledger.listing(
+            claim.job, claim.title, folder, {f.book_id: f.size for f in claim.files}
+        )
+        data = claim.to_json()
+        data["files"] = [
+            dict(f.to_json(), on_disk=bool(self.ledger.book(f.book_id, f.size, verify=True)))
+            for f in claim.files
+        ]
+        data["held"] = self.ledger.summary(claim.job)
+        return data
 
-        Down, not merely finished. A third-party job on a host with no direct
-        form ends as `done` with nothing but a link to show for it, and ticking
-        that would put the same mark on a book you have been shown as on one you
-        are holding.
-        """
+    def grab_selected(self, feed, selections: list[tuple[str, tuple[str, ...]]]) -> list[Task]:
+        """Validate every selection before adding anything to the shared queue."""
+        with self._queue_lock:
+            ready = []
+            for message_id, selected in selections:
+                claim = self.press(feed, message_id)
+                files = {file.book_id: file for file in claim.files}
+                if not set(selected) <= files.keys():
+                    raise LookupError(
+                        "the archive list changed. Open it again to review the available books."
+                    )
+                ready.append((message_id, claim.job, selected, files))
+            with self.downloads.lock:
+                pending = self.downloads.pending_books()
+                needed: set[str] = set()
+                for _, job, selected, files in ready:
+                    if self.downloads.busy(job):
+                        raise RuntimeError("this share already has a download in progress")
+                    for key in selected:
+                        if key not in pending and not self.ledger.book(
+                            key, files[key].size, verify=True
+                        ):
+                            needed.add(key)
+                quota = self.archive.quota()
+                if (
+                    quota
+                    and needed
+                    and len(needed | self.downloads.pending_books(unissued=True))
+                    > quota["remaining"]
+                ):
+                    raise RuntimeError(
+                        "there are not enough archive download slots for this selection"
+                    )
+                return [
+                    self.grab(feed, message_id, selected) for message_id, _, selected, _ in ready
+                ]
+
+    def _finished(self, task: Task) -> None:
+        """Mark the recommendation after its files have been verified."""
         if task.state != "done":
-            return
-        if not any(t.state in ("done", "held") for t in task.transfers):
             return
         where = self._where.get(task.job)
         feed = self.feed_for(where[0]) if where else None
         if feed is not None:
-            feed.state.take([task.job], True)
+            feed.state.take([task.job], self.ledger.held(task.job))
 
     # -- what the page shows ----------------------------------------------
 
     def status(self) -> dict:
         return self.downloads.status()
 
+    def refresh_quota(self, feed) -> dict:
+        client = feed.client
+        if client is None:
+            raise RuntimeError("this run is offline: start it without --offline")
+
+        def ring() -> dict:
+            guild_id, channel_id, message_id = ARCHIVE_ENTRANCE
+            return self.gateway.press(
+                client,
+                guild_id=guild_id,
+                channel_id=channel_id,
+                message_id=message_id,
+                custom_id="library",
+                application_id=ARCHIVE_APP,
+            )
+
+        self.archive.refresh_quota(ring)
+        return self.status()
+
     def close(self) -> None:
         self.downloads.close()
         self.gateway.close()
+        self.archive.close()

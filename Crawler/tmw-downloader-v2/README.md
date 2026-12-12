@@ -1,9 +1,8 @@
 # tmw-downloader-v2
 
 Reads the TMW Reading Club's Discord recommendation channels (book, manga, audiobook, visual
-novel) into a local page you can search, filter and bookmark, and fetches the books. Each post
-carries a job id; its files sit behind a button that makes the bot reply privately with a
-one-time link, which this presses for you.
+novel) into a local page you can search, filter and bookmark. A recommendation's button opens
+a private TMW Archive book list that the downloader uses to check and fetch the files.
 
 ## Setup
 
@@ -25,18 +24,28 @@ On Windows, `start.ps1` / `stop.ps1` start and stop the server.
 
 The page is a grid of covers, a month at a time, with the clubs' channels as tabs (the rest
 under **More**). Clicking a card shows it in the panel on the right (**Details**: its covers,
-blurb and files), beside **Queue** and **Marks**; under 1500px wide that panel slides in over
-the grid. Filters: where the files are, whether you have them (not fetched, fetched, failed),
-bookmarked, type, and a recommender (click their name). Order: newest, oldest or most ♥.
+blurb and files), beside **Queue** and **Marks**. Below 1500px wide that panel slides over the
+grid. Filter by download status, bookmark, type, or recommender (click their name). Sort by
+newest, oldest, or most reactions.
 
-**Get** (or `d`) queues a job; its button is pressed only when the queue reaches it, because a
-claim is one-time and expires in about ten minutes. With a filter on, **Get n shown** queues
-every shown recommendation not yet on disk (more than ten asks first); the bot is still pressed
-one job at a time, `press_pause` apart. Files are written to
-`downloads/<club>/<title>/` via `<name>.part`, so a broken transfer resumes, and recorded in
-`downloads/ledger.json`, so a fetched book is never fetched twice. **Look** (`Enter`) lists a
-job's files without downloading. `?` shows every keyboard shortcut (`j`/`k` and the arrow keys
-move, `1` `2` `3` switch the panel's tabs).
+**Get** (or `d`) queues a single book. For a share with several books it opens **Archive files**
+in Details with the available books selected. Uncheck any titles you want to skip and use the
+queue button to confirm. **Get n shown** opens a review of the filtered shares with the same
+file controls. **Look** (`Enter`) lists the files without requesting download URLs. `?` shows
+the keyboard shortcuts.
+
+New files go into `downloads/<club>/<series>/` or a standalone book's title folder. An occupied
+filename gets a stable suffix if its contents differ. The ledger records book IDs and content
+hashes, so a verified copy can be shared across recommendations. Existing files and records stay
+in place. Partial files resume if the file host supports byte ranges.
+
+The archive charges the account once per book when it issues a download URL. A queued list stops
+when the quota is exhausted and keeps any books already on disk. **Refresh quota** in **Queue**
+reads the account's remaining downloads, limit and next reset through the archive entrance.
+The reset is shown in the browser's local time zone. Successful archive downloads update the balance.
+
+The first online sync refreshes up to 100 messages at each existing channel cache's edge to
+restore the download buttons. New messages keep their button metadata as they are read.
 
 | Option | Description | Default |
 |---|---|---|
@@ -69,7 +78,7 @@ the environment. The command line wins, then the environment, then `config.json`
 | `press_wait` | How long to wait for the bot's reply | `25.0` |
 | `link_margin_minutes` | Remaining life a signed cover link needs to be reused | `120` |
 | `timeout` / `read_timeout` | Connect / idle-transfer timeout | `30` / `120` |
-| `retry` | Tries per step: gateway, claim, transfer | `4` |
+| `retry` | Tries for Discord requests and file transfers | `4` |
 
 ## Troubleshooting
 
@@ -77,6 +86,6 @@ the environment. The command line wins, then the environment, then `config.json`
   a tunnel, switch the system proxy on or set `TMW_PROXY`; the gateway follows the same proxy as everything else.
 - **"the reader did not answer in time"**: the file host is flaky; **try again** resumes from the
   `.part` file.
-- **"claims expire after about ten minutes"**: press the button again.
+- **"the archive list expired"**: retry the download to request a fresh book list.
 - A second instance steps to the next free port and says so at startup; if the page behaves like
   an old version, look for a stale server.

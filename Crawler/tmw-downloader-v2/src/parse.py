@@ -1,22 +1,4 @@
-"""Turn raw messages into recommendations.
-
-Unlike the old sharing channel, this one has no house style to guess at: every
-post is written by one bot to one shape, and anything else in the channel is
-chatter. So the parse is a labelled-field read rather than a heuristic --
-
-    Sharing a good one
-    Recommender: Anon
-    Type: Light Novel LN ラノベ ライトノベル
-    Series title: 賢者の弟子を名乗る賢者
-    Volumes: 20-23
-    Job: `tp_023e0cbfad`
-
--- with two things it still has to be careful about. A field's value can run
-over several lines (`Book titles:` is a filename per line), so a line is a new
-field only when it opens with a label this format actually uses. And the one
-field that matters, `Job:`, is what makes a message a recommendation at all:
-without it there is nothing to press and nothing to download.
-"""
+"""Read book recommendations that carry an archive share button."""
 
 import re
 
@@ -24,6 +6,15 @@ from .models import FileEntry, Rec, snowflake_time
 
 # 0 default, 19 reply. The rest are joins, pins, boosts -- channel furniture.
 CONTENT_TYPES = {0, 19}
+ARCHIVE_APP = "1552132395681972265"
+ARCHIVE_BUTTON = re.compile(r"share:[0-9]+")
+BOLD_TITLE = re.compile(r"\*\*([^\n*]+)\*\*")
+CHANNEL_KINDS = {
+    "book-recommendations": "Book",
+    "manga-recommendations": "Manga",
+    "audio-recommendations": "Audio book",
+    "vn-recommendations": "Visual novel",
+}
 
 # The labels the bot writes. A line starting with any of these opens a field;
 # every other line continues the one above it.
@@ -38,11 +29,9 @@ LABELS = {
     "volume": "volumes",
     "additional description": "description",
     "description": "description",
-    "job": "job",
 }
 LABEL_RE = re.compile(r"^\s*([A-Za-z][A-Za-z ]{1,28}?)\s*:\s*(.*)$")
 MENTION_RE = re.compile(r"^<@!?(\d+)>$")
-JOB_RE = re.compile(r"[`'\"]?([A-Za-z0-9_]{4,40})[`'\"]?")
 
 # Type is written as an English name followed by its Japanese equivalents, and
 # sometimes an initialism: `Light Novel LN ラノベ ライトノベル`. The English head
@@ -98,23 +87,34 @@ def _covers(raw: dict) -> list[FileEntry]:
     return [a for a in attachments if a.is_image]
 
 
-def _button(raw: dict) -> str:
-    """The custom_id of the message's own button, which says how it is hosted."""
+def _share_button(raw: dict) -> str:
     for row in raw.get("components") or []:
         for item in row.get("components") or [row]:
-            if item.get("type") == 2 and item.get("custom_id"):
-                return str(item["custom_id"])
+            custom_id = str(item.get("custom_id") or "")
+            if (
+                item.get("type") == 2
+                and not item.get("disabled")
+                and ARCHIVE_BUTTON.fullmatch(custom_id)
+            ):
+                return custom_id
     return ""
 
 
-def build_rec(raw: dict) -> Rec:
+def build_rec(raw: dict, channel_name: str = "") -> Rec | None:
     author = raw.get("author") or {}
-    got = _fields(raw.get("content") or "")
+    application_id = str(raw.get("application_id") or author.get("id") or "")
+    if (
+        raw.get("type", 0) not in CONTENT_TYPES
+        or not author.get("bot")
+        or application_id != ARCHIVE_APP
+    ):
+        return None
+    custom_id = _share_button(raw)
+    if not custom_id:
+        return None
 
-    job = ""
-    if got.get("job"):
-        found = JOB_RE.search(got["job"])
-        job = found.group(1) if found else ""
+    content = raw.get("content") or ""
+    got = _fields(content)
 
     who = (got.get("recommender") or "").strip()
     who_id = ""
@@ -129,13 +129,18 @@ def build_rec(raw: dict) -> Rec:
         # it well enough to read and to search by, and the rest are on the card.
         title = titles[0]
 
-    kind = (got.get("type") or "").strip()
+    description = content.replace("**", "").strip()
+    bold_title = BOLD_TITLE.search(content)
+    if bold_title:
+        title = bold_title.group(1).strip()
+    elif not title and description:
+        title = description.splitlines()[0][:100]
+    kind = (got.get("type") or CHANNEL_KINDS.get(channel_name, "")).strip()
     return Rec(
         message_id=str(raw.get("id", "")),
         author=author.get("global_name") or author.get("username", "") or "unknown",
-        author_id=str(author.get("id", "")),
+        application_id=application_id,
         timestamp=snowflake_time(str(raw["id"])),
-        blurb=got.get("blurb", ""),
         recommender=who,
         recommender_id=who_id,
         kind=kind,
@@ -143,9 +148,8 @@ def build_rec(raw: dict) -> Rec:
         title=title,
         titles=titles,
         volumes=(got.get("volumes") or "").strip(),
-        description=(got.get("description") or "").strip(),
-        job=job,
-        custom_id=_button(raw),
+        description=description,
+        custom_id=custom_id,
         covers=_covers(raw),
         reactions=sum(int(r.get("count") or 0) for r in raw.get("reactions") or []),
     )
@@ -158,14 +162,14 @@ def why_dropped(messages: list[dict]) -> dict:
     something is being misread rather than that the channel is quiet -- and the
     difference is worth one pass over the cache to find out.
     """
-    tally = {"total": len(messages), "system": 0, "human": 0, "no_job": 0, "kept": 0}
+    tally = {"total": len(messages), "system": 0, "human": 0, "no_download": 0, "kept": 0}
     for raw in messages:
         if raw.get("type", 0) not in CONTENT_TYPES:
             tally["system"] += 1
         elif not (raw.get("author") or {}).get("bot"):
             tally["human"] += 1
-        elif not build_rec(raw).has_payload:
-            tally["no_job"] += 1
+        elif build_rec(raw) is None:
+            tally["no_download"] += 1
         else:
             tally["kept"] += 1
     return tally
@@ -192,12 +196,8 @@ def build_posts(messages: list[dict], config=None) -> list[Rec]:
     """Oldest first in, oldest first out. Chatter and stickies are dropped."""
     recs: list[Rec] = []
     for raw in sorted(messages, key=lambda m: int(m["id"])):
-        if raw.get("type", 0) not in CONTENT_TYPES:
-            continue
-        # Who posted it is not the question -- whether it carries a job is. The
-        # channel's own bot posts stickies too, and members talk in it.
-        rec = build_rec(raw)
-        if rec.has_payload:
+        rec = build_rec(raw, config.channel_name if config is not None else "")
+        if rec is not None:
             recs.append(rec)
     _settle_labels(recs)
     return recs

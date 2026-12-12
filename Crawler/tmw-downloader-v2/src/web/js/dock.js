@@ -6,8 +6,9 @@
  * when a card or a tab asks for it. */
 
 import { $, $$, copy, el, fmtFull, hi } from "./dom.js";
+import { bookPicker } from "./books.js";
 import { setSaved } from "./detail.js";
-import { grab, peek, reveal } from "./grabs.js";
+import { grab, reveal } from "./grabs.js";
 import { openLightbox } from "./lightbox.js";
 import { have, state } from "./store.js";
 import { statusBits, thumb, WORKING } from "./card.js";
@@ -39,13 +40,15 @@ export function closeDock() {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function human(bytes) {
-  const units = ["B", "KB", "MB", "GB"];
-  let n = bytes, i = 0;
-  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return `${i ? n.toFixed(2) : n} ${units[i]}`;
-}
 const section = (title, kids, extra = "") => el("section", { class: "d-sec" + extra }, [el("h3", { text: title }), ...kids]);
+
+export function focusBooks() {
+  const list = $("#dock-detail .book-picker");
+  if (!list) return;
+  const first = $("input:not(:disabled):not([hidden])", list);
+  first?.focus({ preventScroll: true });
+  list.scrollIntoView({ block: "nearest" });
+}
 
 function emptyDetail() {
   return el("div", { class: "empty-state" }, [
@@ -94,18 +97,27 @@ function actions(post) {
   const detail = state.detail.get(post.id);
   const busy = WORKING[state.jobState.get(post.job)];
   const again = have(post);
+  const claim = state.claims.get(post.job);
+  const many = (claim?.files.length ?? post.n_titles) > 1;
   const on = state.saved.has(post.id);
+  const held = state.held.get(post.job);
+  const open = async (ev, previewOnly = false) => {
+    if (claim && (many || previewOnly)) { focusBooks(); return; }
+    const button = ev.currentTarget;
+    button.disabled = true;
+    try { await grab(post, { previewOnly }); }
+    finally { button.disabled = false; }
+  };
   return el("div", { class: "d-acts" }, [
     el("button", {
-      class: "act primary", text: busy ? WORKING[busy] || busy : again ? "Get again" : "Get", disabled: !!busy,
-      title: again ? "Press the button again and fetch it anew (d)" : "Press the bot's button and download what it gives (d)",
-      onclick: () => grab(post, { force: again }),
+      class: "act primary", text: busy || (many ? "Choose books" : again ? "Get again" : "Get"), disabled: !!busy,
+      onclick: open,
     }),
     el("button", {
-      class: "act", text: "Look", title: "Press the button and list what the job holds, without downloading (Enter)",
-      onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; b.textContent = "Asking…"; await peek(post); b.disabled = false; b.textContent = "Look"; },
+      class: "act", text: "Look", title: "List the archive files (Enter)",
+      onclick: (ev) => open(ev, true),
     }),
-    state.held.has(post.job) ? el("button", { class: "act", text: "Open folder", title: state.held.get(post.job).dir, onclick: () => reveal(post.job) }) : null,
+    held?.n ? el("button", { class: "act", text: "Open folder", title: held.dir, onclick: () => reveal(post.job) }) : null,
     detail && detail.discord_url ? el("a", { class: "act", href: detail.discord_url, target: "_blank", rel: "noreferrer", text: "In Discord ↗" }) : null,
     el("button", {
       class: "act save-act", "aria-pressed": on ? "true" : "false", text: on ? "Bookmarked" : "Bookmark",
@@ -116,42 +128,15 @@ function actions(post) {
 
 /* What the post lists, what a press found, and where the queue has got to. */
 function files(post) {
-  const out = [];
+  const claim = state.claims.get(post.job);
+  if (claim) return [el("section", { class: "d-sec" }, [bookPicker([{ post, claim }])])];
   if (post.n_titles > 1) {
-    out.push(section(`Files the post lists (${post.n_titles})`, [el("div", { class: "files" }, post.titles.map((name, i) => el("div", { class: "f" }, [
+    return [section(`Files the post lists (${post.n_titles})`, [el("div", { class: "files" }, post.titles.map((name, i) => el("div", { class: "f" }, [
       el("span", { class: "n", text: String(i + 1).padStart(2, "0") }),
       el("span", { class: "nm", html: hi(name, state.filters.q), title: name }),
-    ])))]));
+    ])))])];
   }
-  const claim = state.claims.get(post.job);
-  if (claim) {
-    const rows = [];
-    for (const file of claim.files || []) {
-      rows.push(el("div", { class: "f" }, [
-        el("span", { class: "n", text: String(file.index + 1).padStart(2, "0") }),
-        el("span", { class: "nm", text: file.name, title: file.name }),
-        el("span", { class: "sz", text: file.size ? human(file.size) : "" }),
-      ]));
-    }
-    for (const url of claim.links || []) {
-      rows.push(el("div", { class: "f ext" }, [
-        el("span", { class: "n", text: "↗" }),
-        el("a", { class: "nm", href: url, target: "_blank", rel: "noreferrer", text: url }),
-        el("button", { class: "cp", text: "Copy", onclick: () => copy(url, "Link copied") }),
-      ]));
-    }
-    if (!rows.length && claim.note) rows.push(el("div", { class: "note-text", text: claim.note }));
-    out.push(section("What the bot holds", [el("div", { class: "files" }, rows)]));
-  }
-  const task = (state.grabs.tasks || []).find((t) => t.job === post.job);
-  if (task && task.files && task.files.length) {
-    out.push(section("Download", [el("div", { class: "files" }, task.files.map((f) => el("div", { class: "f grab-f " + f.state }, [
-      el("span", { class: "nm", text: f.name, title: f.path || f.name }),
-      el("span", { class: "sz", text: f.size_human || "" }),
-      el("span", { class: "st", text: f.state === "held" ? "on disk" : f.state }),
-    ])))]));
-  }
-  return out;
+  return [];
 }
 
 function info(post) {
@@ -163,7 +148,6 @@ function info(post) {
     }));
   }
   if (post.reactions) facts.push(el("span", { text: "♥ " + post.reactions }));
-  facts.push(el("span", { text: post.hosted ? "hosted" : "hosted elsewhere" }));
   facts.push(el("button", { class: "job", text: post.job, title: "The job id: click to copy (c)", onclick: () => copy(post.job, "Job id copied") }));
 
   const status = statusBits(post);
@@ -178,9 +162,9 @@ function info(post) {
     post.blurb ? el("blockquote", { class: "d-blurb", text: post.blurb }) : null,
     el("div", { class: "d-facts" }, facts),
     actions(post),
-    status.length || held ? el("div", { class: "d-state" }, [
+    status.length || held?.n ? el("div", { class: "d-state" }, [
       ...status,
-      held ? el("span", { class: "d-dir", text: held.dir, title: held.dir }) : null,
+      held?.n ? el("span", { class: "d-dir", text: held.dir, title: held.dir }) : null,
     ]) : null,
     post.body ? section("Description", [el("p", { class: "d-body", text: post.body })]) : null,
     ...files(post),
@@ -204,5 +188,7 @@ export function paintDetail() {
     box.closest(".dock-panel").scrollTop = 0;
   }
   drawCovers(box.querySelector(".d-covers"), post);
+  const activeBook = document.activeElement?.closest("#dock-detail input[data-book]")?.dataset.book;
   box.querySelector(".d-info").replaceChildren(...info(post));
+  if (activeBook) $(`#dock-detail input[data-book="${CSS.escape(activeBook)}"]:not(:disabled)`)?.focus({ preventScroll: true });
 }

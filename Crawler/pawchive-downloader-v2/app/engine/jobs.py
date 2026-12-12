@@ -49,6 +49,8 @@ class JobRunner:
             "move": self._move,
             "link_check": self._link_check,
             "link_fetch": self._link_fetch,
+            "archive_scan": self._archive_scan,
+            "archive_hash": self._archive_hash,
         }
         self._probed: dict[str, datetime] = {}
 
@@ -302,6 +304,33 @@ class JobRunner:
     def _link_check(self, job_id: int, params: dict, cancel: threading.Event) -> str:
         ids = [int(i) for i in params.get("ids") or []]
         return check_links(self.ctx, params["creator_id"], ids, self._reporter(job_id), cancel)
+
+    def _archive_scan(self, job_id: int, params: dict, cancel: threading.Event) -> str:
+        from ..library.archive import scan
+
+        scan(
+            self.ctx,
+            job_id,
+            root_ids=params.get("root_ids"),
+            creator_ids=params.get("creator_ids"),
+            post_keys=params.get("posts"),
+            rematch=params.get("rematch", False),
+            progress=self._reporter(job_id),
+            cancel=cancel,
+        )
+        if cancel.is_set():
+            raise Stopped()
+        return "Archive preview ready"
+
+    def _archive_hash(self, job_id: int, params: dict, cancel: threading.Event) -> str:
+        from ..library.archive_hash import verify_job
+
+        result = verify_job(self.ctx, job_id, params["posts"], cancel, self._reporter(job_id))
+        if cancel.is_set():
+            raise Stopped()
+        return (
+            f"{result['counts'].get('matched', 0):,}/{len(result['items']):,} hash checks matched"
+        )
 
     def _link_fetch(self, job_id: int, params: dict, cancel: threading.Event) -> str:
         ids = [int(i) for i in params.get("ids") or []]

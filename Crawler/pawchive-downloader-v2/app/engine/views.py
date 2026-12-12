@@ -19,9 +19,11 @@ from ..domain.status import (
     subscription,
 )
 from ..domain.timefmt import now_utc
+from ..library.archive_hash import network_hash
+from ..library.archive_view import post_locations
 from ..store.db import load
 from .context import Context
-from .download import filter_reason, post_dir
+from .download import filter_reason, post_dir, save_dir
 from .sync import plan_fee
 
 # Counts are over the main files only: the cover and the text are tracked beside them
@@ -39,11 +41,14 @@ SELECT p.*,
        GROUP_CONCAT(DISTINCT CASE WHEN f.role<>'cover' AND f.state='done' THEN f.via END)
          AS vias,
        MAX(CASE WHEN f.role='cover' THEN f.state END) AS cover,
+       COALESCE(m.revision, 0) AS archive_revision,
+       COALESCE(m.unlinked=0, 0) AS archive_linked,
        (SELECT COUNT(*) FROM links l WHERE l.creator_id=p.creator_id AND l.post_id=p.post_id)
          AS links,
        (SELECT COUNT(*) FROM links l WHERE l.creator_id=p.creator_id AND l.post_id=p.post_id
           AND l.state='new') AS links_new
 FROM posts p
+LEFT JOIN archive_matches m ON m.creator_id=p.creator_id AND m.post_id=p.post_id
 LEFT JOIN files f ON f.creator_id=p.creator_id AND f.post_id=p.post_id
 LEFT JOIN deferrals d ON d.source='pawchive' AND d.key=f.p_path AND f.present_p=1
 WHERE p.creator_id=:cid {extra}
@@ -119,6 +124,8 @@ def post_rows(ctx: Context, creator_id: str, post_id: str | None = None) -> list
                 "text": bool(r["text_at"]) if r["content"] else None,
                 "links": r["links"],
                 "links_new": r["links_new"],
+                "archive_revision": r["archive_revision"],
+                "archive_linked": bool(r["archive_linked"]),
             }
         )
     out.sort(key=lambda x: x["published"], reverse=True)
@@ -334,6 +341,7 @@ def post_detail(ctx: Context, creator_id: str, post_id: str) -> dict:
                 "via": f["via"] and shown_via(f["via"]),
                 "present_p": bool(f["present_p"]),
                 "present_f": bool(f["present_f"]),
+                "network_hash": bool(f["present_p"] and network_hash(f["p_path"], f["sha256"])),
                 "has_p": bool(f["p_path"]),
                 "has_f": bool(f["f_url"]),
                 "size": f["size"],
@@ -345,7 +353,8 @@ def post_detail(ctx: Context, creator_id: str, post_id: str) -> dict:
                 "misses": f["misses"],
             }
         )
-    folder = post_dir(ctx, creator, post)
+    folder, archive = post_locations(ctx, creator, post)
+    destination = save_dir(ctx, creator, post)
     return {
         **(rows[0] if rows else {}),
         "content": (post["content"] or "")[:4000],
@@ -353,6 +362,8 @@ def post_detail(ctx: Context, creator_id: str, post_id: str) -> dict:
         "files": files,
         "dir": str(folder),
         "dir_exists": Path(folder).is_dir(),
+        "archive": archive,
+        "download_folder": str(destination) if folder != destination and archive else None,
         "done_at": post["done_at"],
         "stale": post["stale"],
     }

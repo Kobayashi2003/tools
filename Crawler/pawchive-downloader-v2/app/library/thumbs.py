@@ -10,6 +10,7 @@ Tried in order, cheapest and most local first:
 A post with no cover anywhere gets a marker and is not asked about again for a day.
 """
 
+import hashlib
 import io
 import threading
 import time
@@ -19,13 +20,15 @@ import requests
 from PIL import Image
 
 from ..engine.context import Context
-from ..engine.download import post_dir
 from ..net.limiter import RequestLimiter
+from .archive import Record
+from .archive_view import post_locations
 
 # Sharp on a 2x screen in a grid card, and in the post panel's full-width cover.
 WIDTH = 640
 RETRY_MISSING = 86400.0
 PAWCHIVE_THUMBS = "https://img.pawchive.pw/thumbnail/data"
+IMAGES = {".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tiff", ".webp"}
 
 
 class Thumbs:
@@ -47,7 +50,18 @@ class Thumbs:
         return self.root / creator_id / f"{post_id}.jpg"
 
     def get(self, creator_id: str, post_id: str) -> Path | None:
+        creator = self.ctx.creator(creator_id)
+        post = self.ctx.db.one(
+            "SELECT * FROM posts WHERE creator_id=? AND post_id=?", (creator_id, post_id)
+        )
+        if creator is None or post is None:
+            return None
+        folder, archive = post_locations(self.ctx, creator, post)
         target = self.path(creator_id, post_id)
+        if archive and archive["revision"]:
+            stamp = repr((archive["revision"], archive["status"], archive.get("path")))
+            variant = hashlib.sha256(stamp.encode()).hexdigest()[:20]
+            target = target.with_stem(f"{target.stem}-{variant}")
         if target.exists():
             return target
         missing = target.with_suffix(".none")
@@ -56,7 +70,7 @@ class Thumbs:
         with self._lock(f"{creator_id}/{post_id}"):
             if target.exists():
                 return target
-            data = self._find(creator_id, post_id)
+            data = self._find(creator_id, post_id, folder, archive)
             target.parent.mkdir(parents=True, exist_ok=True)
             if data is None or not self._write(data, target):
                 missing.touch()
@@ -78,23 +92,22 @@ class Thumbs:
         except OSError, ValueError, Image.DecompressionBombError:
             return False
 
-    def _find(self, creator_id: str, post_id: str) -> bytes | Path | None:
+    def _find(
+        self, creator_id: str, post_id: str, folder: Path, archive: Record | None
+    ) -> bytes | Path | None:
         ctx = self.ctx
-        creator = ctx.creator(creator_id)
-        post = ctx.db.one(
-            "SELECT * FROM posts WHERE creator_id=? AND post_id=?", (creator_id, post_id)
-        )
-        if creator is None or post is None:
-            return None
         files = ctx.db.all(
             "SELECT * FROM files WHERE creator_id=? AND post_id=? AND role IN ('cover','image') "
             "ORDER BY role<>'cover', ordinal",
             (creator_id, post_id),
         )
-        folder = post_dir(ctx, creator, post)
         for f in files:
             if f["state"] == "done" and f["local_name"] and (folder / f["local_name"]).is_file():
                 return folder / f["local_name"]
+        if archive and archive["status"] == "matched":
+            path = self._archive_cover(Path(archive["path"]))
+            if path is not None:
+                return path
         obs = ctx.db.one(
             "SELECT cover_url FROM post_obs WHERE creator_id=? AND post_id=? AND source='fanbox'",
             (creator_id, post_id),
@@ -111,6 +124,22 @@ class Thumbs:
                 if data:
                     return data
         return None
+
+    @staticmethod
+    def _archive_cover(folder: Path) -> Path | None:
+        try:
+            images = (
+                path
+                for path in folder.iterdir()
+                if path.suffix.lower() in IMAGES and not path.is_symlink() and path.is_file()
+            )
+            return min(
+                images,
+                key=lambda path: (path.stem != "0", path.name.casefold()),
+                default=None,
+            )
+        except OSError:
+            return None
 
     def _fetch_pximg(self, url: str) -> bytes | None:
         if not self.pximg.acquire():

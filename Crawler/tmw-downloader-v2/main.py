@@ -6,7 +6,7 @@ and a job id, with the files behind a button on the message -- press it and the
 bot answers privately with a one-time link that opens for about an hour.
 
 So this reads the channel into a local page you can search and bookmark, and
-presses that button for you: one job at a time, into `downloads/<club>/<title>`,
+presses that button for you: one job at a time, into `downloads/<club>/<series>`,
 resuming rather than restarting when a transfer breaks.
 """
 
@@ -398,8 +398,7 @@ def report(feed: Feed, count: int = 20) -> int:
         vols = f"  {item['volumes']}" if item["volumes"] else ""
         print(f"{flag}{tick} {when:%Y-%m-%d %H:%M}  {kind}{item['title'] or '(untitled)'}{vols}")
         who = item["who"] or "Anon"
-        where = "hosted" if item["hosted"] else "elsewhere"
-        print(f"       job {item['job']}  ({where})  rec. by {who}")
+        print(f"       job {item['job']}  rec. by {who}")
         for title in item["titles"][1:]:
             print(f"         {title}")
         if item["body"]:
@@ -457,7 +456,7 @@ def grab(feed: Feed, grabber: Grabber, wanted, config: Config) -> int:
     print()
     bad = 0
     for task in tasks:
-        where = task.folder if task.transfers else (task.links and task.links[0] or "")
+        where = task.folder if task.transfers else ""
         print(f"{task.state:>8}  {task.title or task.job}  {where}")
         if task.error:
             print(f"          {task.error}")
@@ -513,7 +512,7 @@ def run(config: Config, args) -> int:
         print(
             f"  {t['kept']:,} of {t['total']:,} messages are recommendations "
             f"(chatter: {t['human']:,}, system: {t['system']:,}, "
-            f"no job: {t['no_job']:,})"
+            f"no download: {t['no_download']:,})"
         )
 
     httpd, port = serve(channels, grabber, config.port)

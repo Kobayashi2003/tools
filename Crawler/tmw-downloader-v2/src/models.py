@@ -1,10 +1,4 @@
-"""What a post is, once a bot message has been read as one recommendation.
-
-The channel no longer carries files. Every post is written by 田中先生 to a fixed
-shape -- a blurb, some labelled fields, one or more cover collages, and a job id
--- and the files sit behind a button on the message. So a Rec is that record:
-what the book is, who put it up, and the job id the button trades for a link.
-"""
+"""Recommendations, Discord cover attachments, and their display metadata."""
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -108,7 +102,8 @@ class Rec:
     message_id: str
     author: str = ""
     """The bot that posted it."""
-    author_id: str = ""
+    application_id: str = ""
+    """The application that owns the interactive button."""
     timestamp: datetime | None = None
 
     blurb: str = ""
@@ -127,7 +122,6 @@ class Rec:
     volumes: str = ""
     description: str = ""
 
-    job: str = ""
     custom_id: str = ""
     """The button on the message, verbatim."""
 
@@ -135,20 +129,9 @@ class Rec:
     reactions: int = 0
 
     @property
-    def hosted(self) -> bool:
-        """Whether the files are on the bot's own reader rather than elsewhere.
-
-        The button says so outright; the `tp_` prefix on the job id is the same
-        fact written twice, and is only a fallback for a message whose
-        components were dropped somewhere along the way.
-        """
-        if self.custom_id:
-            return self.custom_id != "third_party_download"
-        return not self.job.startswith("tp_")
-
-    @property
-    def has_payload(self) -> bool:
-        return bool(self.job)
+    def job(self) -> str:
+        """The stable queue and ledger key."""
+        return self.message_id
 
     def to_index(self) -> dict:
         """Everything the page needs to lay out and search a post -- but no
@@ -167,7 +150,6 @@ class Rec:
             "volumes": self.volumes,
             "body": self.description,
             "job": self.job,
-            "hosted": self.hosted,
             "n_covers": len(self.covers),
             "n_titles": len(self.titles),
             "reactions": self.reactions,

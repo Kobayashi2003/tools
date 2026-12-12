@@ -1,37 +1,24 @@
-"""The queue that actually fetches the files.
+"""Download one recommendation at a time, requesting URLs as each file is reached."""
 
-The unit of work is a job, not a file, because a claim is: pressing a
-recommendation's button spends a one-time link that dies in about ten minutes
-and opens a session that lives about an hour. So the button is pressed when the
-queue *reaches* the job rather than when it is added to it -- queue twenty and
-the twentieth is claimed twenty presses later, by which time a claim taken up
-front would long since have expired.
-
-One worker, deliberately. The reader hands out a handful of live sessions per
-account and streams each file from a small server, so parallel transfers would
-buy nothing and cost goodwill.
-
-Two things make a transfer survivable. Every file is written to `<name>.part`
-and moved into place only when its byte count matches, so an interrupted run
-never leaves a half file looking whole. And the reader supports HTTP Range, so a
-resumed transfer asks for the rest rather than starting again -- which for a
-400 MB set of volumes is the difference between an inconvenience and an evening.
-"""
-
+import hashlib
+import os
 import re
 import threading
 import time
 import unicodedata
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from zipfile import is_zipfile
 
 import requests
 
-from .config import USER_AGENT
-from .hosted import Claim
+from .config import USER_AGENT, Config
+from .hosted import Archive, Claim, QuotaExhausted, RemoteFile, ShareExpired
+from .ledger import Ledger, fingerprint
 from .models import human_size
 from .proxy import apply_to_session
 
@@ -40,6 +27,10 @@ CHUNK = 256 * 1024
 # may not end in a dot or a space either.
 FORBIDDEN = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 RESERVED = {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "lpt1", "lpt2", "lpt3"}
+
+
+class DownloadLinkExpired(RuntimeError):
+    """The signed file URL needs to be renewed on the next user retry."""
 
 
 def safe_name(text: str, fallback: str = "untitled", limit: int = 110) -> str:
@@ -65,6 +56,7 @@ class Transfer:
 
     key: str
     name: str
+    book_id: str = ""
     url: str = ""
     index: int = 0
     size: int = 0
@@ -82,6 +74,7 @@ class Transfer:
         return {
             "key": self.key,
             "name": self.name,
+            "book_id": self.book_id,
             "size": self.size,
             "size_human": human_size(self.size),
             "got": self.got,
@@ -100,14 +93,12 @@ class Task:
     message_id: str
     title: str
     club: str
-    force: bool = False
-    """Press again even for a job already on disk."""
+    selected: tuple[str, ...] | None = None
+    """None means all books, for the command-line entry point."""
     state: str = "queued"
     """queued | opening | working | done | failed | cancelled"""
     error: str = ""
     note: str = ""
-    """What the bot said, for an external job."""
-    links: list[str] = field(default_factory=list)
     transfers: list[Transfer] = field(default_factory=list)
     folder: str = ""
     queued_at: float = field(default_factory=time.time)
@@ -128,7 +119,6 @@ class Task:
             "state": self.state,
             "error": self.error,
             "note": self.note,
-            "links": self.links,
             "folder": self.folder,
             "files": files,
             "size": size,
@@ -145,13 +135,15 @@ class Downloads:
 
     def __init__(
         self,
-        config,
-        ledger,
+        config: Config,
+        ledger: Ledger,
+        archive: Archive,
         open_job: Callable[[Task], Claim],
         on_finish: Callable[[Task], None] | None = None,
     ):
         self.config = config
         self.ledger = ledger
+        self.archive = archive
         # Press the button for this task and hand back a live claim. Supplied
         # from above, because pressing needs a channel and a gateway and this
         # needs neither.
@@ -162,9 +154,10 @@ class Downloads:
 
         self.lock = threading.RLock()
         self.tasks: dict[str, Task] = {}
-        self.pending: deque = deque()
+        self.pending: deque[str] = deque()
         self._wake = threading.Event()
         self._worker: threading.Thread | None = None
+        self._current: Task | None = None
         self._stop = False
         self.last_error = ""
         self._plain: requests.Session | None = None
@@ -172,20 +165,34 @@ class Downloads:
     # -- queueing ---------------------------------------------------------
 
     def folder_for(self, title: str, club: str, job: str) -> Path:
-        """`downloads/<club>/<title>`. The club keeps the four channels apart,
-        and the title is the folder because a job is one release."""
+        """The series or standalone title under its recommendation channel."""
         return (
             self.config.download_path / safe_name(club or "recommendations") / safe_name(title, job)
         )
 
-    def queue(self, job: str, message_id: str, title: str, club: str, force: bool = False) -> Task:
+    def queue(
+        self,
+        job: str,
+        message_id: str,
+        title: str,
+        club: str,
+        selected: tuple[str, ...] | None = None,
+    ) -> Task:
         """Put a job in the queue, or hand back the one already there."""
         with self.lock:
             held = self.tasks.get(job)
             if held is not None and held.active:
                 return held
-            task = Task(job=job, message_id=str(message_id), title=title, club=club, force=force)
-            task.folder = str(self.folder_for(title, club, job))
+            if self._current is not None and self._current.job == job:
+                raise RuntimeError("this download is still stopping. Try again in a moment.")
+            task = Task(
+                job=job,
+                message_id=str(message_id),
+                title=title,
+                club=club,
+                selected=selected,
+                folder=str(self.folder_for("", club, job).parent),
+            )
             self.tasks[job] = task
             self.pending.append(job)
         self._ensure_worker()
@@ -195,7 +202,7 @@ class Downloads:
         """Try a failed job again, from wherever its files got to."""
         with self.lock:
             task = self.tasks.get(job)
-            if task is None or task.active:
+            if task is None or task.active or task is self._current:
                 return task
             task.state = "queued"
             task.error = ""
@@ -224,17 +231,35 @@ class Downloads:
         tasks.sort(key=lambda t: (not t.active, -t.queued_at))
         shown = tasks[:limit]
         return {
-            "tasks": [t.to_json() for t in shown],
+            "tasks": [dict(t.to_json(), held=self.ledger.summary(t.job)) for t in shown],
             "queued": sum(1 for t in tasks if t.state == "queued"),
             "active": sum(1 for t in tasks if t.active),
             "failed": sum(1 for t in tasks if t.state == "failed"),
             "done": sum(1 for t in tasks if t.state == "done"),
             "bytes": sum(sum(f.got for f in t.transfers) for t in tasks),
             "error": self.last_error,
+            "quota": self.archive.quota(),
+            "pending_books": sorted(self.pending_books()),
+            "reserved_books": sorted(self.pending_books(unissued=True)),
         }
 
-    def task(self, job: str) -> Task | None:
-        return self.tasks.get(job)
+    def pending_books(self, *, unissued: bool = False) -> set[str]:
+        with self.lock:
+            return {
+                book
+                for task in self.tasks.values()
+                if task.active
+                for book in (
+                    [f.book_id for f in task.transfers if f.active and (not unissued or not f.url)]
+                    if task.transfers
+                    else task.selected or ()
+                )
+            }
+
+    def busy(self, job: str) -> bool:
+        with self.lock:
+            task = self.tasks.get(job)
+            return bool((task and task.active) or (self._current and self._current.job == job))
 
     def cancel(self, job: str) -> None:
         with self.lock:
@@ -259,14 +284,16 @@ class Downloads:
             while self.pending:
                 task = self.tasks.get(self.pending.popleft())
                 if task is not None and task.state == "queued":
+                    task.state = "opening"
+                    self._current = task
                     return task
         return None
 
     def _run(self) -> None:
         while not self._stop:
+            self._wake.clear()
             task = self._next()
             if task is None:
-                self._wake.clear()
                 if not self._wake.wait(30):
                     with self.lock:
                         if not self.pending:
@@ -284,53 +311,57 @@ class Downloads:
                 self.on_finish(task)
             except Exception:
                 pass  # a tick is not worth losing the queue over
+            finally:
+                with self.lock:
+                    self._current = None
 
     def _do(self, task: Task) -> None:
         if task.state == "cancelled":
             return
-        if self._already(task):
-            return
+        self.last_error = ""
+        task.note = ""
         task.state = "opening"
-        claim = self.open_job(task)  # presses the button
-        task.note = claim.note
-        task.links = list(claim.links)
+        claim = self.open_job(task)
+        if task.state == "cancelled" or self._stop:
+            return
         if claim.title:
             task.title = claim.title
-            task.folder = str(self.folder_for(task.title, task.club, task.job))
-
-        if not claim.files:
-            # An external job on a host with no direct form: the link is the
-            # answer, and opening it is the reader's job, not ours.
-            task.state = "done" if claim.links else "failed"
-            task.error = (
-                ""
-                if claim.links
-                else (claim.note and "the bot gave no link" or "the bot said nothing")
+        books = {file.book_id: file for file in claim.files}
+        club = self.folder_for("", task.club, task.job).parent
+        task.folder = str(club)
+        self.ledger.listing(task.job, task.title, club, {key: f.size for key, f in books.items()})
+        selected = task.selected if task.selected is not None else tuple(books)
+        if not set(selected) <= books.keys():
+            raise LookupError(
+                "the archive list changed. Open it again to review the available books."
             )
-            task.finished_at = time.time()
-            return
-
-        folder = Path(task.folder)
-        task.transfers = []
-        for file in claim.files:
-            target = folder / safe_name(file.name, f"{task.job}-{file.index}")
-            task.transfers.append(
-                Transfer(
-                    key=f"{task.job}:{file.index}",
-                    name=file.name,
-                    url=file.url,
-                    index=file.index,
-                    size=file.size,
-                    path=str(target),
-                )
+        task.selected = selected
+        files = [books[key] for key in selected]
+        task.transfers = [
+            Transfer(
+                key=f"{task.job}:{file.book_id}",
+                name=file.name,
+                book_id=file.book_id,
+                index=file.index,
+                size=file.size,
+                url=file.url,
             )
+            for file in files
+        ]
 
         task.state = "working"
-        for transfer in task.transfers:
+        for transfer, file in zip(task.transfers, files, strict=True):
             if self._stop or task.state == "cancelled":
                 return
             try:
-                self._fetch(task, transfer, claim)
+                self._fetch(task, transfer, claim, file)
+            except (QuotaExhausted, ShareExpired) as exc:
+                transfer.state = "failed"
+                transfer.error = self.last_error = str(exc)
+                for pending in task.transfers:
+                    if pending.state == "queued":
+                        pending.state = "cancelled"
+                break
             except Exception as exc:
                 transfer.state = "failed"
                 transfer.error = str(exc)
@@ -338,91 +369,71 @@ class Downloads:
                 # and nineteen of them fine.
                 self.last_error = f"{transfer.name}: {exc}"
 
+        if self._stop or task.state == "cancelled":
+            return
         failed = [t for t in task.transfers if t.state == "failed"]
+        summary = self.ledger.summary(task.job)
+        if summary:
+            task.folder = summary["dir"]
+        if task.transfers and all(t.state == "held" for t in task.transfers):
+            task.note = "already on disk"
         task.state = "failed" if failed else "done"
         task.error = failed[0].error if failed else ""
         task.finished_at = time.time()
 
-    def _already(self, task: Task) -> bool:
-        """Short-circuit a job whose files are all still on disk.
-
-        Reading the listing means pressing the button, and a press is a real
-        request to the bot that its rate limit counts -- so a job we can see we
-        already hold is finished here rather than claimed again. `force` is what
-        the card's "get again" sends, for a file that was deleted or truncated
-        behind our back.
-        """
-        if task.force:
-            return False
-        record = self.ledger.get(task.job)
-        if not record or not record.get("files") or not self.ledger.held(task.job):
-            return False
-        task.folder = record.get("dir") or task.folder
-        task.title = record.get("title") or task.title
-        task.transfers = [
-            Transfer(
-                key=f"{task.job}:{i}",
-                name=file.get("name", ""),
-                index=i,
-                size=int(file.get("size") or 0),
-                got=int(file.get("size") or 0),
-                state="held",
-                path=file.get("path", ""),
-            )
-            for i, file in enumerate(record["files"])
-        ]
-        task.state = "done"
-        task.note = "already on disk"
-        task.finished_at = time.time()
-        return True
-
-    def _held(self, task: Task, transfer: Transfer) -> bool:
-        """Whether this file is already on disk, and can be left alone.
-
-        The listing rounds sizes to two decimals of KiB, so the number it gives
-        is a few bytes off what the server actually sends -- comparing the two
-        exactly meant every second run fetched everything again. What was
-        written down at the time is exact, so the ledger is asked first, and the
-        listing is only allowed to say "about the same size".
-        """
-        target = Path(transfer.path)
-        if not target.exists():
-            return False
-        disk = target.stat().st_size
-        if not disk:
-            return False
-        recorded = self.ledger.get(task.job) or {}
-        for file in recorded.get("files") or []:
-            if file.get("path") == transfer.path and int(file.get("size") or 0) == disk:
-                transfer.size = disk
-                return True
-        if not transfer.size:
-            return True  # nothing to compare it against
-        slack = max(1024, transfer.size * 0.001)
-        return abs(disk - transfer.size) <= slack
-
-    def _fetch(self, task: Task, transfer: Transfer, claim: Claim) -> None:
-        target = Path(transfer.path)
-        # Already on disk: say so rather than fetch it again. Every claim counts
-        # against the reader's per-account limit.
-        if self._held(task, transfer):
+    def _fetch(self, task: Task, transfer: Transfer, claim: Claim, file: RemoteFile) -> None:
+        existing = self.ledger.book(file.book_id, file.size, verify=True)
+        if existing:
             transfer.state = "held"
-            transfer.got = target.stat().st_size
-            transfer.size = transfer.size or transfer.got
-            self._note(task, transfer)
+            transfer.got = transfer.size = existing["size"]
+            transfer.path = existing["path"]
             return
 
-        # The reader is one small machine, and a connection to it drops or
-        # times out from time to time -- which is exactly what resuming is for.
-        # Each attempt picks up from whatever is already in the `.part` file, so
-        # a retry costs the bytes since the break rather than the whole book.
+        folder = self.folder_for(
+            file.series or file.name.removesuffix(".epub"), task.club, task.job
+        )
+        identity = hashlib.sha256(file.book_id.encode()).hexdigest()
+        folder.mkdir(parents=True, exist_ok=True)
+        part = folder / f".archive-{identity}.part"
+        with _part_lock(self.config.download_path, identity):
+            self._fetch_part(task, transfer, claim, file, part, identity)
+
+    def _fetch_part(
+        self,
+        task: Task,
+        transfer: Transfer,
+        claim: Claim,
+        file: RemoteFile,
+        part: Path,
+        identity: str,
+    ) -> None:
+        if part.is_file() and file.size and part.stat().st_size >= file.size:
+            if part.stat().st_size == file.size and is_zipfile(part):
+                transfer.got = transfer.size = file.size
+                self._commit(task, transfer, part, identity)
+                return
+            part.unlink()
+
+        # Only the file GET is retried automatically. Reissuing a URL can spend quota again.
+        if not file.url:
+            live = self.open_job(task) if claim.stale else claim
+            live_file = next((f for f in live.files if f.book_id == file.book_id), None)
+            if live_file is None:
+                raise LookupError("the selected book is no longer in the archive list")
+            file.url = live_file.url = live_file.url or self.archive.issue(live, live_file)
+        transfer.url = file.url
         last = None
         for attempt in range(1, max(1, self.config.retry) + 1):
             if self._stop or task.state == "cancelled":
                 return
             try:
-                self._attempt(task, transfer, claim)
+                self._attempt(task, transfer, part)
+                if transfer.state != "cancelled":
+                    self._commit(task, transfer, part, identity)
                 return
+            except DownloadLinkExpired:
+                file.url = ""
+                raise
             except (requests.RequestException, OSError) as exc:
                 last = exc
                 if attempt >= max(1, self.config.retry):
@@ -431,70 +442,75 @@ class Downloads:
                 time.sleep(min(2**attempt, 20))
         raise RuntimeError(_plainly(last) if last else "the transfer failed")
 
-    def _attempt(self, task: Task, transfer: Transfer, claim: Claim) -> None:
+    def _attempt(self, task: Task, transfer: Transfer, part: Path) -> None:
         """One go at the file, from wherever the last one stopped."""
-        target = Path(transfer.path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        part = target.with_name(target.name + ".part")
         transfer.state = "active"
         transfer.error = ""
 
         have = part.stat().st_size if part.exists() else 0
-        session = claim.session or self._session()
-        response = session.get(
+        with self._session().get(
             transfer.url,
             headers={"Range": f"bytes={have}-"} if have else {},
             stream=True,
             timeout=self._timeout,
             allow_redirects=True,
-        )
+        ) as response:
+            if response.status_code in (401, 403, 410):
+                raise DownloadLinkExpired(
+                    "the signed archive URL expired. Try this download again."
+                )
+            if response.status_code == 200:
+                have = 0
+            elif response.status_code == 206:
+                if not response.headers.get("Content-Range", "").startswith(f"bytes {have}-"):
+                    raise RuntimeError("the file host returned a different byte range")
+            else:
+                raise RuntimeError(f"HTTP {response.status_code}")
 
-        if have and response.status_code == 200:
-            # The server ignored the range and is sending the lot: start again
-            # rather than append a second copy onto the first.
-            have = 0
-            part.unlink(missing_ok=True)
-        elif response.status_code not in (200, 206):
-            response.close()
-            raise RuntimeError(f"HTTP {response.status_code}")
+            total = _total_size(response, have)
+            if transfer.size and total and total != transfer.size:
+                raise RuntimeError("the downloaded file size differs from the archive listing")
+            transfer.size = total or transfer.size
+            transfer.got = have
 
-        total = _total_size(response, have)
-        if total:
-            transfer.size = total
-        transfer.got = have
-
-        with open(part, "ab" if have else "wb") as file:
-            for chunk in response.iter_content(CHUNK):
-                if self._stop or task.state == "cancelled" or transfer.state == "cancelled":
-                    response.close()
-                    transfer.state = "cancelled"
-                    return
-                if chunk:
-                    file.write(chunk)
-                    transfer.got += len(chunk)
-        response.close()
+            with part.open("ab" if have else "wb") as file:
+                for chunk in response.iter_content(CHUNK):
+                    if self._stop or task.state == "cancelled" or transfer.state == "cancelled":
+                        transfer.state = "cancelled"
+                        return
+                    if chunk:
+                        file.write(chunk)
+                        transfer.got += len(chunk)
 
         if transfer.size and transfer.got != transfer.size:
             raise RuntimeError(f"short read: {transfer.got:,} of {transfer.size:,} bytes")
-        part.replace(target)
-        transfer.state = "done"
         transfer.size = transfer.size or transfer.got
-        self._note(task, transfer)
+        if not is_zipfile(part):
+            part.unlink()
+            raise RuntimeError("the archive did not return a valid EPUB file")
 
-    def _note(self, task: Task, transfer: Transfer) -> None:
+    def _commit(self, task: Task, transfer: Transfer, part: Path, identity: str) -> None:
+        digest = fingerprint(part)
+        target = self.ledger.same_content(task.job, transfer.size, digest)
+        if target is None:
+            target = _publish(part, transfer.name, identity, digest)
+        transfer.path = str(target)
         self.ledger.record(
             task.job,
             task.title,
             Path(task.folder),
-            [
-                {
-                    "name": transfer.name,
-                    "size": transfer.size,
-                    "path": transfer.path,
-                    "at": datetime.now(UTC).isoformat(),
-                }
-            ],
+            {
+                "name": transfer.name,
+                "size": transfer.size,
+                "path": transfer.path,
+                "book_id": transfer.book_id,
+                "sha256": digest,
+                "mtime_ns": target.stat().st_mtime_ns,
+                "at": datetime.now(UTC).isoformat(),
+            },
         )
+        part.unlink(missing_ok=True)
+        transfer.state = "done"
 
     @property
     def _timeout(self):
@@ -507,7 +523,7 @@ class Downloads:
         return (min(15, self.config.timeout), self.config.read_timeout)
 
     def _session(self) -> requests.Session:
-        """For links that are not on the reader -- pixeldrain and friends."""
+        """File requests carry neither the archive key nor the Discord token."""
         if self._plain is None:
             session = requests.Session()
             session.headers.update({"User-Agent": USER_AGENT})
@@ -518,6 +534,57 @@ class Downloads:
     def close(self) -> None:
         self._stop = True
         self._wake.set()
+
+
+@contextmanager
+def _part_lock(root: Path, identity: str) -> Iterator[None]:
+    locks = root / ".archive-locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    with (locks / identity).open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError(
+                "another worker is downloading this book. Try again when it finishes."
+            ) from None
+        yield
+
+
+def _publish(part: Path, name: str, identity: str, digest: str) -> Path:
+    """Publish on the same volume with no replace, even if a file arrives mid-download."""
+    stem, suffix = name.removesuffix(".epub"), ".epub"
+    limit = max(48, min(110, 245 - len(str(part.parent)))) if os.name == "nt" else 110
+    attempt = 0
+    while True:
+        if not attempt:
+            tag = ""
+        elif attempt <= 3:
+            tag = f" [{identity[: (8, 16, 32)[attempt - 1]]}]"
+        else:
+            tag = f" [{identity[:32]}-{attempt - 2}]"
+        base = safe_name(stem, limit=limit - len(tag) - len(suffix))
+        target = part.with_name(base + tag + suffix)
+        try:
+            if os.name == "nt":
+                part.rename(target)  # Windows rename fails if the destination exists.
+            else:
+                os.link(part, target)
+            return target
+        except FileExistsError:
+            try:
+                if target.is_file() and fingerprint(target) == digest:
+                    return target
+            except OSError:
+                pass
+        attempt += 1
 
 
 def _plainly(exc) -> str:

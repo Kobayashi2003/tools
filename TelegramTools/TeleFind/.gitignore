@@ -1,0 +1,11 @@
+/.env
+/data/
+/downloads/
+*.session*
+.running.json
+/.server.log
+/.errors.log
+.venv/
+.ruff_cache/
+.pytest_cache/
+__pycache__/

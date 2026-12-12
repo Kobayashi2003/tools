@@ -181,6 +181,39 @@ CREATE TABLE IF NOT EXISTS links(
     UNIQUE(creator_id, post_id, url)
 );
 CREATE INDEX IF NOT EXISTS links_by_state ON links(state, creator_id);
+CREATE TABLE IF NOT EXISTS archive_roots(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL,
+    path_key TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS archive_scans(
+    job_id INTEGER PRIMARY KEY,
+    preview TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS archive_hash_checks(
+    job_id INTEGER PRIMARY KEY,
+    result TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS archive_batches(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    job_id INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS archive_matches(
+    creator_id TEXT NOT NULL,
+    post_id TEXT NOT NULL,
+    root_id INTEGER NOT NULL,
+    relative_path TEXT NOT NULL,
+    last_path TEXT NOT NULL,
+    legacy_path TEXT,
+    versions TEXT NOT NULL DEFAULT '[]',
+    unlinked INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL,
+    batch_id INTEGER NOT NULL,
+    PRIMARY KEY(creator_id, post_id)
+);
 """
 
 
@@ -229,6 +262,8 @@ def load(text: str | None, default: Any = None) -> Any:
 
 class Database:
     def __init__(self, path: Path):
+        from ..library.artists import ARTIST_SCHEMA
+
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
@@ -241,6 +276,7 @@ class Database:
                     f"{path} was written by a newer version (schema {version}); update this copy."
                 )
             db.executescript(ADDED_TABLES)
+            db.executescript(ARTIST_SCHEMA)
             for table, columns in ADDED_COLUMNS.items():
                 have = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
                 for name, decl in columns.items():

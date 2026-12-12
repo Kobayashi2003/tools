@@ -60,6 +60,7 @@
 .sc.unknown { border: 1.5px dotted var(--line-strong); color: var(--fg-3); }
 .sc.na { visibility: hidden; }
 .sc.lc { border: 1.5px solid var(--fg-3); color: var(--fg-2); }
+.src .sc.lc.linked { margin-left: 2px; border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
 .sc-sm { transform: scale(.8); }
 
 /* ---------------- local state chips ---------------- */

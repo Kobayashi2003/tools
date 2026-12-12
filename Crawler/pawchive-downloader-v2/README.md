@@ -101,6 +101,27 @@ Plans are previewed before they run. **Adopt** claims folders from the "Pixiv Fa
 Downloader" extension (`fanbox/{fee}/[YYYY.MM.DD] {title}/`), working out its time zone from
 the data. **Rename** re-applies the post folder template.
 
+## Local archive and artists
+
+Add collection roots in **Local archive** and start a scan manually. The scanner reads
+`fanbox_<user ID>` and `patreon_<user ID>` folders with posts named
+`[YYYY.MM.DD][post ID] title`. Preview the matches and save the selected ones. A post with
+both a main directory and a `[old …]` version opens the main directory by default.
+You can select several saved matches to unlink or rematch. Unlinking leaves the files
+on disk and requires an explicit rematch to link them again. Linked folders are available
+on the post page. Download progress and attachment completeness are tracked independently.
+**Check match** checks the linked folder path. In **Local archive → Linked**,
+you can check the selected posts or the current filtered list. Choose whether to report the
+result or show missing matches for review. Missing or offline folders keep their links.
+**Verify SHA-256** is a separate on-demand job for saved matches. It reads the selected
+archive folders and compares file bytes with Pawchive's recorded hashes, including covers
+when available. Results show each hash, its matching local file, and attachments with no
+hash to compare. The job leaves download progress and archive links as they were.
+
+In **Artists**, group a person's FANBOX and Patreon accounts to browse their combined
+timeline, filter by platform or open a scoped archive scan. Each account keeps its own
+post identities, syncs and downloads.
+
 ## Configuration
 
 Settings are edited in the page and saved in `data/config.json`; `PAWCHIVE_<SETTING>` in

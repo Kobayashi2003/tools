@@ -1,63 +1,23 @@
-"""What the bot's reply leads to.
+"""Resolve private bot replies and request archive downloads through the share API."""
 
-Two shapes come back from a press. A **hosted** job answers with a one-time
-claim on the reader the bot runs:
-
-    https://upload.epubmanga.com:8443/read-claim/<claim>
-
-which is consumed by POSTing to it -- once, and within about ten minutes --
-and leaves a session cookie good for roughly an hour. Behind it is a page
-listing the job's files, each of which streams with `Accept-Ranges`, so an
-interrupted download resumes rather than restarts.
-
-A **third-party** job answers with a link somewhere else entirely, usually
-pixeldrain. Those are handed back as links; for the hosts with a direct-download
-form the same downloader can fetch them, and for the rest the page offers to
-open the link.
-
-Nothing here presses anything or writes to disk: it turns a reply into a
-`Claim`, and a `Claim` into a list of files.
-"""
-
-import html
 import re
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from urllib.parse import unquote, urlparse
+from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 import requests
 
-from .config import USER_AGENT
+from .config import USER_AGENT, Config
 from .proxy import apply_to_session
 
-CLAIM_RE = re.compile(r"https?://[^\s<>\"']+/read-claim/[A-Za-z0-9_\-]+")
-URL_RE = re.compile(r"https?://[^\s<>\"'`]+")
-FILE_RE = re.compile(
-    r'<div class="file">.*?value="(\d+)".*?<b>(.*?)</b>.*?<span>(.*?)</span>', re.S
-)
-TITLE_RE = re.compile(r"<h2>(.*?)</h2>", re.S)
-EXPIRY_RE = re.compile(r"Session expires in about (\d+) minute")
-SIZE_RE = re.compile(r"([\d.]+)\s*(B|KiB|MiB|GiB|KB|MB|GB)", re.I)
-UNITS = {
-    "b": 1,
-    "kib": 1024,
-    "mib": 1024**2,
-    "gib": 1024**3,
-    "kb": 1000,
-    "mb": 1000**2,
-    "gb": 1000**3,
-}
-
-# Hosts whose share page has a direct-download form the downloader can use.
-# Anything not here is still shown; it is just opened rather than fetched.
-PIXELDRAIN_RE = re.compile(r"https?://pixeldrain\.com/u/([A-Za-z0-9]+)")
-
-
-def _bytes(text: str) -> int:
-    match = SIZE_RE.search(text or "")
-    if not match:
-        return 0
-    return int(float(match.group(1)) * UNITS.get(match.group(2).lower(), 1))
+ARCHIVE_ORIGIN = "https://books.tmw.moe"
+ARCHIVE_API = "https://api.tmw.moe"
+SHARE_LINK = re.compile(r"https://books\.tmw\.moe/recommend/books#([A-Za-z0-9_-]+)")
+CATALOG_KEY = re.compile(r"\x60([A-Za-z0-9-]{4,32})\x60")
+SHARE_MINUTES = 60
 
 
 @dataclass
@@ -65,190 +25,252 @@ class RemoteFile:
     index: int
     name: str
     size: int = 0
-    url: str = ""
+    url: str = field(default="", repr=False)
+    book_id: str = ""
+    series: str = ""
 
     def to_json(self) -> dict:
-        return {"index": self.index, "name": self.name, "size": self.size}
+        return {"index": self.index, "name": self.name, "size": self.size, "book_id": self.book_id}
 
 
 @dataclass
 class Claim:
-    """A live reading session, or a set of links somewhere else."""
-
     job: str
-    kind: str = "hosted"
-    """One of "hosted", "external", "unknown"."""
     title: str = ""
-    note: str = ""
-    """What the bot said, verbatim."""
     files: list[RemoteFile] = field(default_factory=list)
-    links: list[str] = field(default_factory=list)
-    session: requests.Session | None = None
+    share_token: str = field(default="", repr=False)
     opened_at: float = 0.0
-    minutes: int = 0
-    """The session's own estimate of its life."""
 
     @property
     def stale(self) -> bool:
-        if self.kind != "hosted":
-            return False
-        life = (self.minutes or 60) * 60
-        return (time.time() - self.opened_at) > max(300, life - 300)
+        return bool(
+            self.share_token and time.monotonic() - self.opened_at > (SHARE_MINUTES - 1) * 60
+        )
 
     def to_json(self) -> dict:
         return {
             "job": self.job,
-            "kind": self.kind,
             "title": self.title,
-            "note": self.note,
-            "files": [f.to_json() for f in self.files],
-            "links": self.links,
-            "minutes": self.minutes,
+            "files": [file.to_json() for file in self.files],
+            "minutes": SHARE_MINUTES,
         }
 
 
-def _session(config) -> requests.Session:
-    session = requests.Session()
-    session.headers.update(
-        {
-            "User-Agent": USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
+@dataclass(frozen=True)
+class Quota:
+    limit: int
+    remaining: int
+    resets_at: datetime | None
+
+    @property
+    def expired(self) -> bool:
+        return self.resets_at is not None and self.resets_at <= datetime.now(UTC)
+
+    @classmethod
+    def from_json(cls, data: object) -> Quota | None:
+        if not isinstance(data, dict):
+            return None
+        limit, remaining = data.get("limit"), data.get("remaining")
+        if (
+            not isinstance(limit, int)
+            or not isinstance(remaining, int)
+            or not 0 <= remaining <= limit
+        ):
+            return None
+        reset = data.get("resets_at")
+        resets_at = None
+        if isinstance(reset, str):
+            try:
+                parsed = datetime.fromisoformat(reset)
+                if parsed.tzinfo is not None:
+                    resets_at = parsed
+            except ValueError:
+                pass
+        return cls(limit, remaining, resets_at)
+
+    def to_json(self) -> dict:
+        return {
+            "limit": self.limit,
+            "remaining": self.remaining,
+            "resets_at": self.resets_at.isoformat() if self.resets_at else None,
         }
-    )
-    apply_to_session(session, config.proxy)
-    return session
+
+
+class ArchiveError(RuntimeError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class QuotaExhausted(ArchiveError):
+    def __init__(self, quota: Quota | None = None):
+        super().__init__(429, "the archive's daily download quota is exhausted")
+        self.quota = quota
+
+
+class ShareExpired(ArchiveError):
+    def __init__(self, status: int):
+        super().__init__(status, "the archive list expired. Try this download again.")
 
 
 def reply_text(reply: dict) -> str:
-    """Everything the bot said, message and embeds alike, as one string."""
     bits = [reply.get("content") or ""]
     for embed in reply.get("embeds") or []:
         for key in ("url", "title", "description"):
             if embed.get(key):
                 bits.append(str(embed[key]))
-    return "\n".join(b for b in bits if b)
+    return "\n".join(bit for bit in bits if bit)
 
 
-def direct_url(url: str) -> str:
-    """The download form of a share link, where the host has one."""
-    match = PIXELDRAIN_RE.match(url or "")
-    if match:
-        return f"https://pixeldrain.com/api/file/{match.group(1)}?download"
-    return ""
+class Archive:
+    def __init__(self, config: Config):
+        self.config = config
+        self._lock = threading.Lock()
+        self._catalog = self._session()
+        self._quota: Quota | None = None
 
+    def _session(self) -> requests.Session:
+        session = requests.Session()
+        session.headers.update(
+            {"User-Agent": USER_AGENT, "Accept": "application/json", "Origin": ARCHIVE_ORIGIN}
+        )
+        apply_to_session(session, self.config.proxy)
+        return session
 
-def _name_from(url: str, fallback: str) -> str:
-    tail = unquote(urlparse(url or "").path.rsplit("/", 1)[-1] or "")
-    return tail if "." in tail else fallback
+    def _request(self, session: requests.Session, method: str, path: str, **kwargs) -> dict:
+        try:
+            with session.request(
+                method,
+                f"{ARCHIVE_API}{path}",
+                timeout=(min(15, self.config.timeout), self.config.read_timeout),
+                allow_redirects=False,
+                **kwargs,
+            ) as response:
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
+                status = response.status_code
+                if status == 429 and path.endswith("/download"):
+                    quota = Quota.from_json(data.get("quota")) if isinstance(data, dict) else None
+                    raise QuotaExhausted(quota)
+                if not 200 <= status < 300:
+                    raise ArchiveError(status, f"the archive answered HTTP {status}")
+        except requests.RequestException:
+            raise RuntimeError("could not reach the archive") from None
+        if not isinstance(data, dict):
+            raise RuntimeError("the archive returned an unexpected response")
+        return data
 
-
-def open_claim(config, job: str, reply: dict) -> Claim:
-    """Turn the bot's reply into something with files or links in it."""
-    said = reply_text(reply)
-    claim = Claim(job=job, note=said.strip())
-
-    found = CLAIM_RE.search(said)
-    if found:
-        return _consume(config, job, found.group(0), claim)
-
-    links = [u.rstrip(").,") for u in URL_RE.findall(said)]
-    if links:
-        claim.kind = "external"
-        claim.links = list(dict.fromkeys(links))
-        # On pixeldrain and friends the embed titles the *file*, so it names the
-        # download -- but not the folder, which belongs to the recommendation.
-        # Naming the folder after the file gave `賢者の弟子/賢者の弟子 20-23.zip/`,
-        # a directory wearing a .zip extension.
-        named = ""
-        for embed in reply.get("embeds") or []:
-            if embed.get("title"):
-                named = str(embed["title"])
-                break
-        for i, url in enumerate(claim.links):
-            direct = direct_url(url)
-            if direct:
-                claim.files.append(
-                    RemoteFile(index=i, name=named or _name_from(url, f"{job}-{i}"), url=direct)
+    def open(self, job: str, reply: dict) -> Claim:
+        match = SHARE_LINK.search(reply_text(reply))
+        if match is None:
+            raise RuntimeError("the bot did not return an archive book list")
+        token = match.group(1)
+        opened_at = time.monotonic()
+        try:
+            with self._session() as session:
+                data = self._request(
+                    session, "GET", "/api/shares/books", headers={"x-share-token": token}
                 )
+        except ArchiveError as exc:
+            if exc.status in (401, 403, 404, 410):
+                raise RuntimeError(
+                    "the archive list is unavailable or expired. Open it again."
+                ) from None
+            raise
+
+        books = data.get("books")
+        if not isinstance(books, list) or not books:
+            raise RuntimeError("the archive list contains no books")
+        claim = Claim(job=job, share_token=token, opened_at=opened_at)
+        for index, book in enumerate(books):
+            book_id = book.get("id") if isinstance(book, dict) else None
+            if not isinstance(book_id, (int, str)) or not re.fullmatch(
+                r"[A-Za-z0-9_-]+", str(book_id)
+            ):
+                raise RuntimeError("the archive list contains an invalid book ID")
+            title = " ".join(str(book.get("title") or f"Book {book_id}").split())
+            size = book.get("file_size")
+            claim.files.append(
+                RemoteFile(
+                    index,
+                    f"{title}.epub",
+                    size if isinstance(size, int) else 0,
+                    book_id=str(book_id),
+                    series=str(book.get("series") or "").strip(),
+                )
+            )
+        if len(books) == 1:
+            claim.title = str(books[0].get("title") or "")
+        elif books[0].get("series") and len({book.get("series_id") for book in books}) == 1:
+            claim.title = str(books[0]["series"])
+        else:
+            first_title = str(books[0].get("series") or books[0].get("title") or "Recommendations")
+            claim.title = f"{first_title} and more [{job}]"
         return claim
 
-    claim.kind = "unknown"
-    return claim
+    def issue(self, claim: Claim, file: RemoteFile) -> str:
+        """Request a signed URL once. The archive charges quota at this step."""
+        with self._lock, self._session() as session:
+            current = self._quota
+            if current and current.resets_at and not current.expired and current.remaining == 0:
+                raise QuotaExhausted(current)
+            try:
+                data = self._request(
+                    session,
+                    "POST",
+                    f"/api/shares/books/{file.book_id}/download",
+                    headers={"x-share-token": claim.share_token},
+                )
+            except QuotaExhausted as exc:
+                if exc.quota:
+                    self._quota = exc.quota
+                elif current and not current.expired:
+                    self._quota = Quota(current.limit, 0, current.resets_at)
+                raise
+            except ArchiveError as exc:
+                if exc.status in (401, 403, 410):
+                    claim.opened_at = float("-inf")
+                    raise ShareExpired(exc.status) from None
+                raise
+            quota = Quota.from_json(data.get("quota"))
+            if quota is not None:
+                if quota.resets_at is None and current and not current.expired:
+                    quota = Quota(quota.limit, quota.remaining, current.resets_at)
+                self._quota = quota
+        url = data.get("url")
+        if not isinstance(url, str) or urlparse(url).scheme != "https" or not urlparse(url).netloc:
+            raise RuntimeError("the archive did not return a secure download URL")
+        return url
 
+    def refresh_quota(self, ring: Callable[[], dict]) -> None:
+        """Read account quota using the same catalog entrance members use."""
+        with self._lock:
+            data = None
+            if self._catalog.cookies:
+                try:
+                    data = self._request(self._catalog, "GET", "/api/me")
+                except ArchiveError as exc:
+                    if exc.status not in (401, 403):
+                        raise
+                    self._catalog.cookies.clear()
+            if data is None:
+                found = CATALOG_KEY.search(reply_text(ring()))
+                if found is None:
+                    raise RuntimeError("the librarian did not return an archive entrance key")
+                self._request(self._catalog, "POST", "/api/session", json={"code": found.group(1)})
+                data = self._request(self._catalog, "GET", "/api/me")
+            quota = Quota.from_json(data.get("quota"))
+            if quota is None:
+                raise RuntimeError("the archive did not return the account's quota")
+            self._quota = quota
 
-def _consume(config, job: str, url: str, claim: Claim) -> Claim:
-    """Spend the one-time claim and read the listing behind it.
+    def quota(self) -> dict | None:
+        quota = self._quota
+        if quota is None or quota.expired:
+            return None
+        return quota.to_json()
 
-    One POST, and it is gone: if this fails after the claim was consumed the
-    only way back is another press, so the failure says so rather than
-    suggesting a retry that cannot work.
-    """
-    session = _session(config)
-    base = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
-
-    # A refused *connection* delivered nothing, so trying again is safe and is
-    # usually all this needs -- the reader drops one now and then. A failure
-    # after the POST landed is not retried: the claim is one-time, and asking
-    # twice would spend it and then report the second answer's refusal.
-    response = None
-    last = None
-    for attempt in range(1, max(1, config.retry) + 1):
-        try:
-            response = session.post(
-                url + "/consume",
-                timeout=(min(15, config.timeout), config.read_timeout),
-                allow_redirects=True,
-            )
-            break
-        except requests.exceptions.ConnectionError as exc:
-            last = exc
-            if attempt >= max(1, config.retry):
-                break
-            time.sleep(min(2**attempt, 20))
-        except Exception as exc:
-            raise RuntimeError(f"could not open the reading link: {exc}") from exc
-    if response is None:
-        raise RuntimeError(
-            f"could not reach the reader at {urlparse(url).netloc} "
-            f"after {config.retry} tries: {last}"
-        )
-    if not response.ok:
-        raise RuntimeError(
-            f"the reading link answered HTTP {response.status_code}"
-            f" -- claims expire after about ten minutes, so press"
-            f" the button again for a fresh one"
-        )
-
-    page = response.text
-    claim.kind = "hosted"
-    claim.session = session
-    claim.opened_at = time.time()
-    title = TITLE_RE.search(page)
-    if title:
-        text = html.unescape(re.sub(r"<[^>]+>", "", title.group(1)))
-        # The first line, whitespace collapsed: one name for one folder.
-        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        claim.title = re.sub(r"\s+", " ", lines[0]) if lines else ""
-    minutes = EXPIRY_RE.search(page)
-    claim.minutes = int(minutes.group(1)) if minutes else 0
-
-    # The listing names the job in its own links; trust that over the id we
-    # asked with, because a claim redirects to whatever job it belongs to.
-    landed = re.search(r"/reading/([A-Za-z0-9_]+)", response.url or "") or re.search(
-        r"/reading/([A-Za-z0-9_]+)", page
-    )
-    reading = landed.group(1) if landed else job
-
-    for index, name, size in FILE_RE.findall(page):
-        claim.files.append(
-            RemoteFile(
-                index=int(index),
-                name=html.unescape(name).strip(),
-                size=_bytes(html.unescape(size)),
-                url=f"{base}/reading/{reading}/file/{int(index)}",
-            )
-        )
-    if not claim.files:
-        raise RuntimeError("the reading page listed no files")
-    return claim
+    def close(self) -> None:
+        self._catalog.close()

@@ -2,7 +2,10 @@ import { ago, api, attempt, esc, groupEvents, isActive, localTime } from './api.
 import { I } from './icons.js';
 import { on, patchRows } from './live.js';
 
-const KIND = { sync: 'Sync', download: 'Download', subscriptions: 'Refresh plans', migration: 'Migration', probe: 'Fanbox check', move: 'Move folder', link_check: 'Check links', link_fetch: 'Fetch links' };
+const KIND = { sync: 'Sync', download: 'Download', subscriptions: 'Refresh plans', migration: 'Migration', probe: 'Fanbox check', move: 'Move folder', link_check: 'Check links', link_fetch: 'Fetch links', archive_scan: 'Archive scan', archive_hash: 'Archive hash check' };
+const kindHTML = (j) => j.kind === 'archive_hash'
+  ? `<a href="#/archive/hash/${encodeURIComponent(j.id)}">${KIND.archive_hash}</a>`
+  : esc(KIND[j.kind] || j.kind);
 const STATUS = { queued: ['k-pending', 'Queued'], running: ['k-partial', 'Running'], done: ['k-done', 'Done'], failed: ['k-failed', 'Failed'], cancelled: ['k-ignored', 'Cancelled'] };
 const LEVEL = { info: ['mute', 'Info'], warning: ['warn', 'Warning'], error: ['bad', 'Error'] };
 const SHOW = { all: () => true, active: isActive, failed: (j) => j.status === 'failed' };
@@ -18,7 +21,7 @@ const creatorCell = (id, name) => (id
 function jobRow(j) {
   const [k, t] = STATUS[j.status] || ['k-pending', j.status];
   const text = j.error || j.progress || (j.status === 'done' || j.status === 'cancelled' ? j.note : '') || '';
-  return `<tr><td class="n muted">${j.id}</td><td><span class="clip" title="${esc(j.note || '')}">${KIND[j.kind] || j.kind}</span></td>
+  return `<tr><td class="n muted">${j.id}</td><td><span class="clip" title="${esc(j.note || '')}">${kindHTML(j)}</span></td>
     <td>${creatorCell(j.creator_id, j.creator_name)}</td>
     <td><span class="chip ${k}">${t}</span></td>
     <td><span class="res ${j.error ? 'lvl-error' : ''}" title="${esc(text)}">${esc(text)}</span></td>
@@ -29,7 +32,7 @@ function jobRow(j) {
 // A running job as a card: what it is, for whom, and its progress line in full.
 function runCard(j) {
   return `<div class="run-card"><span class="spin"></span>
-    <span class="clip"><span class="k">${KIND[j.kind] || j.kind}</span>${j.creator_id ? ` · <a class="who" href="#/c/${encodeURIComponent(j.creator_id)}">${esc(j.creator_name || j.creator_id)}</a>` : ''} <span class="muted">#${j.id} · ${esc(ago(j.started_at))}</span></span>
+    <span class="clip"><span class="k">${kindHTML(j)}</span>${j.creator_id ? ` · <a class="who" href="#/c/${encodeURIComponent(j.creator_id)}">${esc(j.creator_name || j.creator_id)}</a>` : ''} <span class="muted">#${j.id} · ${esc(ago(j.started_at))}</span></span>
     <button class="linkbtn" type="button" data-cancel="${j.id}">Cancel</button>
     <span class="p" title="${esc(j.progress || '')}">${esc(j.kind === 'probe' ? 'Checking Fanbox' : j.progress || 'Starting…')}</span></div>`;
 }

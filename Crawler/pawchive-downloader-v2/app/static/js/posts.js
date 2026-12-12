@@ -1,4 +1,5 @@
 import { ago, api, at, attempt, copyText, esc, fmtSize, isActive, localOffset, prefs, shortcutAllowed, toast } from './api.js';
+import { startHashCheck } from './archive_hash.js';
 import { dialog } from './dialog.js';
 import { I } from './icons.js';
 import * as L from './links.js';
@@ -81,10 +82,12 @@ let showKeys = false;
 let S = null;
 
 // The size is in the URL so a browser holding a cached smaller thumbnail asks again.
-const thumbURL = (id) => `api/thumbs/${encodeURIComponent(S.cid)}/${encodeURIComponent(id)}?w=640`;
-const thumbImg = (id, cls) => (S.noThumb.has(id)
+const thumbRevision = (id) => S.details.get(id)?.archive_revision ?? S.byId.get(id)?.archive_revision ?? 0;
+const thumbKey = (id) => `${id}:${thumbRevision(id)}`;
+const thumbURL = (id) => `api/thumbs/${encodeURIComponent(S.cid)}/${encodeURIComponent(id)}?w=640&archive=${thumbRevision(id)}`;
+const thumbImg = (id, cls) => (S.noThumb.has(thumbKey(id))
   ? `<span class="${cls} none" title="No cover"></span>`
-  : `<img class="${cls}" src="${thumbURL(id)}" data-thumb="${esc(id)}" alt="" loading="lazy" decoding="async">`);
+  : `<img class="${cls}" src="${thumbURL(id)}" data-thumb="${esc(thumbKey(id))}" alt="" loading="lazy" decoding="async">`);
 
 // A missing cover becomes a quiet placeholder of the same size, so rows stay aligned, and
 // is remembered, so a later redraw does not ask for it again.
@@ -132,7 +135,9 @@ function clearFilters() {
   if (input) input.value = '';
 }
 
-const cells = (p, f) => `<span class="src"><span class="sc p ${p}" title="${P_LABEL[p] || ''}">P</span><span class="sc f ${f === 'na' ? 'na' : f}" title="${sited(F_LABEL[f] || '')}">${siteLetter()}</span></span>`;
+const cells = (p, f, linked = false) => `<span class="src"><span class="sc p ${p}" title="${P_LABEL[p] || ''}">P</span><span class="sc f ${f === 'na' ? 'na' : f}" title="${sited(F_LABEL[f] || '')}">${siteLetter()}</span>${linked
+  ? '<span class="sc lc linked" role="img" title="Local archive linked" aria-label="Local archive linked">L</span>' : ''}</span>`;
+const postCells = (r) => cells(r.p, r.f, S.details.get(r.id)?.archive_linked ?? r.archive_linked);
 
 // Where the post's main files came from; the cover and the text are not counted.
 function viaHTML(via, total = 1) {
@@ -274,6 +279,13 @@ function filterMenu(dim) {
     <div class="menu-foot"><span>${s.size ? `${s.size} selected${groups.length > 1 ? ' · OR within a group' : ''}` : 'No filter'}</span><button type="button" class="linkbtn" data-clear ${s.size ? '' : 'disabled'}>Clear</button></div>`;
 }
 
+function archiveHref(post = '', rematch = false) {
+  const params = new URLSearchParams({ creator: S.cid });
+  if (post) params.set('post', post);
+  if (rematch) params.set('rematch', '1');
+  return `#/archive?${params}`;
+}
+
 function rowMenu(r) {
   const done = r.head.k === 'done';
   return `<div class="menu-body">
@@ -283,6 +295,7 @@ function rowMenu(r) {
     ${actionItem({ act: 'resync', label: 'Re-sync (check edits)', icon: I.sync })}
     <div class="sep"></div>
     ${actionItem({ act: 'open', label: 'Open folder', icon: I.folder, hint: '<kbd>o</kbd>' })}
+    ${hasSite(S.detail) ? linkItem({ href: archiveHref(r.id), label: 'Match local archive' }) : ''}
     ${actionItem({ act: 'copy', label: 'Copy post id', icon: I.copy })}
     ${sitesFor(r.id, r).map((s) => linkItem({ href: s.url, label: `Open on ${s.label}`, disabled: s.why })).join('')}
     <div class="sep"></div>
@@ -314,6 +327,8 @@ function creatorMenu() {
     ${fanbox ? actionItem({ act: 'sync-f', label: `Sync ${siteName()} only`, icon: I.sync }) : ''}
     <div class="sep"></div>
     ${d.service === 'fanbox' ? actionItem({ act: 'adopt', label: 'Adopt a folder…', icon: I.folder }) : ''}
+    ${fanbox ? linkItem({ href: archiveHref(), label: 'Match local archive' }) : ''}
+    ${fanbox ? linkItem({ href: `#/artists?creator=${encodeURIComponent(S.cid)}`, label: 'Artist accounts' }) : ''}
     ${actionItem({ act: 'relayout', label: 'Rename folders…', icon: I.move })}
     ${actionItem({ act: 'edit', label: 'Alias and group…', icon: I.edit })}
     <div class="sep"></div>
@@ -372,6 +387,28 @@ function filesHTML(d, r) {
 }
 
 // Everything below a post's title; the same in the pane, an opened row and the drawer.
+function archiveDetails(d, id) {
+  if (!hasSite(S.detail)) return '';
+  const a = d.archive;
+  const states = { matched: 'Matched', offline: 'Archive root offline', missing: 'Folder unavailable', unlinked: 'Unlinked' };
+  const old = a?.status === 'unlinked' ? [] : a?.versions || [];
+  const status = a?.status === 'matched' && / \[old [^\]]+\](?: \(\d+\))?$/i.test(a.path)
+    ? 'Matched to an older version' : states[a?.status] || 'No match saved';
+  return `<section class="pd-archive">
+    <div class="row-inline"><h3>Local archive</h3><span class="muted">${status}</span></div>
+    ${a?.path && a.status !== 'unlinked' ? `<p class="pd-archive-path" dir="auto">${esc(a.path)}</p>` : ''}
+    <div class="row-inline">
+      ${a?.status === 'matched' ? `<button class="btn sm" type="button" data-open="${esc(a.path)}">Open archive</button>` : ''}
+      ${d.download_folder ? `<button class="btn sm" type="button" data-open="${esc(d.download_folder)}">Open downloads</button>` : ''}
+      <a class="btn sm" href="${esc(archiveHref(id, Boolean(a)))}">${a ? 'Rematch' : 'Match folder'}</a>
+      ${a && a.status !== 'unlinked' ? `<button class="btn sm" type="button" data-archive-check="${esc(id)}">Check match</button>` : ''}
+      ${a?.status === 'matched' && d.archive_linked && d.files.some((f) => f.network_hash) ? `<button class="btn sm" type="button" data-archive-hash="${esc(id)}">Verify SHA-256</button>` : ''}
+      ${a && a.status !== 'unlinked' ? `<button class="btn sm" type="button" data-archive-unlink="${esc(id)}">Unlink</button>` : ''}
+    </div>
+    ${old.length ? `<details><summary>${old.length} earlier ${old.length === 1 ? 'version' : 'versions'}</summary>${old.map((v) => `<button class="linkbtn pd-archive-path" type="button" data-open="${esc(v.path)}">${esc(v.path)}</button>`).join('')}</details>` : ''}
+  </section>`;
+}
+
 function detailBody(r) {
   const d = S.details.get(r.id);
   if (!d) return '<div class="loading">Loading…</div>';
@@ -409,6 +446,7 @@ function detailBody(r) {
       </dl>
     </div>
     <div class="pd-src">${src('pawchive', 'Pawchive', 'P', `p ${r.p}`)}${fanbox ? src('fanbox', site, siteLetter(), `f ${r.f === 'na' ? 'unknown' : r.f}`) : ''}</div>
+    ${archiveDetails(d, r.id)}
     ${notes.map((n) => `<div class="note">${esc(n)}</div>`).join('')}
     ${filesHTML(d, r)}
     ${d.content ? `<details class="content"><summary>Text</summary><div class="content-box">${esc(d.content.replace(/<[^>]+>/g, ' '))}</div></details>` : ''}`;
@@ -458,7 +496,7 @@ function rowHTML(r) {
       <span class="c-thumb">${showThumbs ? thumbImg(r.id, 'thumb') : ''}</span>
       <div class="ttl"><span class="t" title="${esc(r.title)}">${esc(r.title || '(untitled)')}</span>
         <span class="m"><span class="mono">${r.id}</span><span class="tz mono" title="${tzTitle(r.published)}">${u ? u.date : '—'}</span>${r.total ? `<span>${plural(r.total, 'file')}</span>` : ''}${r.mismatch ? '<span class="warn" title="The two sources disagree on the publish time">time differs</span>' : ''}</span></div>
-      <span class="c-src">${cells(r.p, r.f)}</span>
+      <span class="c-src">${postCells(r)}</span>
       <span class="c-sub">${fanbox ? planCell(r) : '<span class="sub free">—</span>'}</span>
       <span class="c-stat stat">${statusChip(h)}${h.progress != null ? `<span class="mini-bar"><i style="width:${(h.progress * 100).toFixed(0)}%"></i></span>` : ''}${h.why ? `<span class="why" title="${esc(h.why)}">${esc(h.why)}</span>` : ''}</span>
       <span class="c-kb"><div class="dd"><button type="button" class="kebab" data-rmenu="${r.id}" aria-label="Post actions" aria-haspopup="true" aria-expanded="false">${I.dots}</button></div></span>
@@ -477,7 +515,7 @@ function cardHTML(r) {
     <div class="card-cover">
       ${thumbImg(r.id, 'thumb card-img')}
       <button type="button" class="rowcb card-cb" data-pick="${r.id}" aria-label="Select"><span class="cb ${pick ? 'on' : ''}"></span></button>
-      <span class="card-src">${cells(r.p, r.f)}</span>
+      <span class="card-src">${postCells(r)}</span>
     </div>
     <div class="card-body">
       <div class="card-title" title="${esc(r.title)}">${esc(r.title || '(untitled)')}</div>
@@ -842,13 +880,34 @@ async function openPath(path) {
   if (out && !out.exact) toast('That folder does not exist yet; opened the nearest parent');
 }
 
+async function unlinkArchive(id) {
+  const s = S;
+  const record = s.details.get(id)?.archive;
+  if (!record || record.status === 'unlinked') return;
+  const confirmed = await dialog({
+    title: 'Unlink this archive?',
+    body: 'The folder and its files will stay on disk.',
+    confirm: 'Unlink archive',
+  });
+  if (!confirmed) return;
+  const result = await attempt(() => api('archive/unlink', {
+    method: 'POST',
+    body: { items: [{ creator_id: s.cid, post_id: id, revision: record.revision, path: record.path }] },
+  }), (out) => out.saved ? 'Archive unlinked' : out.skipped[0]?.reason || 'Match was not changed');
+  if (result && S === s) {
+    await loadDetail(id);
+    if (S === s) renderList();
+  }
+}
+
 // Fetches one post's detail and redraws only the places that show it.
 async function loadDetail(id) {
   const s = S;
+  let detail;
   try {
-    const d = await api(`creators/${s.cid}/posts/${id}`);
+    detail = await api(`creators/${s.cid}/posts/${id}`);
     if (S !== s) return;
-    s.details.set(id, d);
+    s.details.set(id, detail);
   } catch (e) {
     if (S !== s) return;
     toast(e.message, true);
@@ -857,6 +916,25 @@ async function loadDetail(id) {
   if (S.split && S.sel === id) renderPane();
   if (!S.split && S.open.has(id)) renderList();
   if (S.drawer === id) renderDrawer();
+  return detail;
+}
+
+async function checkArchive(button) {
+  button.disabled = true;
+  try {
+    const detail = await loadDetail(button.dataset.archiveCheck);
+    if (!detail) return;
+    const state = detail.archive?.status;
+    const labels = {
+      matched: 'Archive folder found',
+      missing: 'Archive folder was not found',
+      offline: 'Archive root is offline or inaccessible',
+      unlinked: 'Archive is unlinked',
+    };
+    toast(labels[state] || 'No saved archive match');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function toggleOpen(id) {
@@ -949,6 +1027,16 @@ function onClick(e) {
   if (copy) return copyText(copy.dataset.copy, 'Post id copied');
   const op = t.closest('[data-open]');
   if (op) return openPath(op.dataset.open);
+  const check = t.closest('[data-archive-check]');
+  if (check) return checkArchive(check);
+  const hash = t.closest('[data-archive-hash]');
+  if (hash) {
+    hash.disabled = true;
+    return startHashCheck([{ creator_id: S.cid, post_id: hash.dataset.archiveHash }])
+      .finally(() => { hash.disabled = false; });
+  }
+  const unlink = t.closest('[data-archive-unlink]');
+  if (unlink) return unlinkArchive(unlink.dataset.archiveUnlink);
   const pick = t.closest('[data-pick]');
   if (pick) {
     const id = pick.dataset.pick;

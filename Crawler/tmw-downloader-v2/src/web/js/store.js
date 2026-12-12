@@ -29,7 +29,7 @@ export const state = {
   // have: "" any, "no" not fetched, "yes" fetched, "failed" its download failed.
   // sort: "new" newest first, "old" oldest first, "love" most hearts first.
   // who: a recommender, set by clicking their name.
-  filters: { q: "", kind: "", source: "", savedOnly: false, have: "", who: "", sort: "new" },
+  filters: { q: "", kind: "", savedOnly: false, have: "", who: "", sort: "new" },
   // The crawl running on the server for this channel, as last polled.
   job: { active: false, dir: "older", fetched: 0, added: 0, edge: null, error: "" },
   // The download queue, as last polled: the whole list, and a job -> state map
@@ -42,8 +42,8 @@ export const state = {
 /* Filters persist, the search box does not: coming back to yesterday's chips is
  * helpful, coming back to a half-typed query is not. */
 export function savePrefs() {
-  const { kind, source, savedOnly, have, sort } = state.filters;
-  writeLocal(PREFS_KEY, JSON.stringify({ kind, source, savedOnly, have, sort }));
+  const { kind, savedOnly, have, sort } = state.filters;
+  writeLocal(PREFS_KEY, JSON.stringify({ kind, savedOnly, have, sort }));
 }
 
 const HAVE = ["", "no", "yes", "failed"];
@@ -54,7 +54,6 @@ export function loadPrefs() {
     const saved = JSON.parse(readLocal(PREFS_KEY)) || {};
     Object.assign(state.filters, {
       kind: saved.kind || "",
-      source: saved.source || "",
       savedOnly: !!saved.savedOnly,
       // Earlier pages kept a "not yet fetched" switch and a "newest first" switch.
       have: HAVE.includes(saved.have) ? saved.have : saved.missingOnly ? "no" : "",
@@ -71,7 +70,7 @@ export function rememberChannel(id) {
 
 export const filtering = () => {
   const f = state.filters;
-  return !!(f.q || f.kind || f.source || f.savedOnly || f.have || f.who);
+  return !!(f.q || f.kind || f.savedOnly || f.have || f.who);
 };
 
 // The download queue's word for a job, "failed" included.
@@ -80,7 +79,7 @@ const failed = (post) => state.jobState.get(post.job) === "failed";
 /* Whether this one is already on disk. The tick and the ledger can disagree
  * -- a run that ticked a job before the ledger existed, a folder since moved --
  * so either counts, and the card says which. */
-export const have = (post) => state.taken.has(post.job) || state.held.has(post.job);
+export const have = (post) => state.held.get(post.job)?.complete ?? state.taken.has(post.job);
 
 /* One lowercased haystack per post, built once on arrival: a query runs over
  * every post on every keystroke, and rebuilding this each time would be the
@@ -99,10 +98,6 @@ export function passes(post) {
   if (f.have === "failed" && !failed(post)) return false;
   if (f.who && post.who !== f.who) return false;
   if (f.kind && post.kind !== f.kind) return false;
-  // The two kinds of job behave differently enough to be worth separating:
-  // one opens a reader session, the other is a link somewhere else.
-  if (f.source === "hosted" && !post.hosted) return false;
-  if (f.source === "external" && post.hosted) return false;
   if (!f.q) return true;
   return post._hay.includes(f.q);
 }

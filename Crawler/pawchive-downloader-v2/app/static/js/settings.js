@@ -269,7 +269,7 @@ export async function mountSettings(el) {
     return `<div class="panel-head"><h2>${FIELDS[id][0]}</h2></div><div class="form">${FIELDS[id][1].map(fieldHTML).join('')}</div>`;
   };
   el.innerHTML = `<div class="view narrow">
-    <div class="view-head"><div><h1>Settings</h1><p class="lede">Saved in data/config.json. PAWCHIVE_* values in .env win.</p></div></div>
+    <div class="view-head"><div><h1>Settings</h1><p class="lede">Saved in data/config.json. PAWCHIVE_* values in .env win.</p></div><a class="btn" href="#/archive?roots=1">Manage archive roots</a></div>
     <div class="settings">
       <nav class="set-nav" aria-label="Sections">${SECTIONS.map(([id]) => `<a href="#/settings" data-goto="${id}">${title(id)}</a>`).join('')}</nav>
       <div class="set-main">${SECTIONS.map(([id]) => `<section class="panel" id="sec-${id}" data-sec="${id}">${section(id)}</section>`).join('')}</div>

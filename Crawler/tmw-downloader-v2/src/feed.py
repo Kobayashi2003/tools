@@ -105,6 +105,11 @@ class Feed:
         if not newest:
             return {"added": 0, "fetched": 0, "offline": 0}
 
+        if self.cache.needs_button_refresh:
+            self.cache.refresh_buttons(self.client.recent_through(newest))
+            self.cache.save(force=True)
+            self._forget_posts()
+
         fetched = self.client.newer_than(newest, max_messages=limit, on_page=on_progress)
         added = self.cache.add(fetched)
         if added:
@@ -350,6 +355,7 @@ class Feed:
 
         posts = self.posts()
         held = len(posts)
+        taken = self.state.taken.intersection(post.job for post in posts)
 
         # Scope, step one: `tail` hides everything older than this launch.
         floor = self.launched_at if tail else None
@@ -383,7 +389,7 @@ class Feed:
             },
             "posts": rendered,
             "categories": sorted(kinds),
-            "taken": sorted(self.state.taken),
+            "taken": sorted(taken),
             "bookmarks": self.bookmarks(),
             "link_margin": self.config.link_margin_minutes * 60,
             "message_count": len(self.cache),

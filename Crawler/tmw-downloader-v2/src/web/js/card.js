@@ -34,6 +34,7 @@ export const WORKING = { queued: "waiting", opening: "asking the bot", working: 
 export function statusBits(post) {
   const word = state.jobState.get(post.job);
   const task = (state.grabs.tasks || []).find((t) => t.job === post.job);
+  const held = state.held.get(post.job);
   if (word && WORKING[word]) {
     const pct = task && task.size ? task.pct : 0;
     return [
@@ -43,9 +44,9 @@ export function statusBits(post) {
   }
   if (word === "failed") return [el("span", { class: "state bad", text: "failed", title: (task || {}).error || "" })];
   if (have(post)) {
-    const held = state.held.get(post.job);
     return [el("span", { class: "state got", text: held ? `have ${plural(held.n, "file")}` : "have it", title: held ? held.dir : "" })];
   }
+  if (held?.n) return [el("span", { class: "state got", text: `${held.n}/${held.total} saved`, title: held.dir })];
   return [];
 }
 
@@ -109,16 +110,19 @@ export function fillCard(node, post) {
   acts.textContent = "";
   const busy = WORKING[state.jobState.get(post.job)];
   const again = have(post);
+  const many = (state.claims.get(post.job)?.files.length ?? post.n_titles) > 1;
   acts.appendChild(el("button", {
     class: "get" + (again ? " again" : ""),
-    text: again ? "Get again" : "Get",
-    title: again ? "Press the button again and fetch it anew (d)"
-      : post.hosted ? "Press the bot's button and download what it gives (d)"
-      : "Press the bot's button; this one is hosted elsewhere (d)",
+    text: many ? "Choose books" : again ? "Get again" : "Get",
+    title: many ? "Choose which books to download (d)" : "Check the archive download (d)",
     disabled: !!busy,
-    // "Get again" is the deliberate second ask: it presses the button even for a
-    // job already on disk, which the plain Get declines to spend.
-    onclick: (ev) => { ev.stopPropagation(); ev.currentTarget.disabled = true; grab(post, { force: again }); },
+    onclick: async (ev) => {
+      ev.stopPropagation();
+      const button = ev.currentTarget;
+      button.disabled = true;
+      try { await grab(post); }
+      finally { button.disabled = false; }
+    },
   }));
   const on = state.saved.has(post.id);
   acts.appendChild(el("button", {
@@ -139,7 +143,6 @@ export function drawCard(post, here) {
   const top = [
     post.volumes ? `vol ${post.volumes}` : "",
     post.n_titles > 1 ? plural(post.n_titles, "file") : "",
-    post.hosted ? "" : "elsewhere",
   ].filter(Boolean);
   const meta = [el("span", { text: fmtDay(post.ts) })];
   if (post.who && !post.who.startsWith("<@")) {

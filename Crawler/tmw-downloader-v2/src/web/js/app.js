@@ -5,19 +5,18 @@
  * only place that knows about all of them. */
 
 import { $, $$, alarm, clearAlarm, copy, show, sizeBar, toast } from "./dom.js";
+import { bookPicker, updateBookPickers } from "./books.js";
 import * as chrome from "./chrome.js";
 import * as feed from "./feed.js";
 import { onDetail, onSaved, setSaved } from "./detail.js";
-import { closeDock, currentTab, dockFixed, dockShown, openDock, paintDetail, showTab } from "./dock.js";
+import { closeDock, currentTab, dockFixed, dockShown, focusBooks, openDock, paintDetail, showTab } from "./dock.js";
 import { bindFetch, checkFetch, onFetchDone, onFetchProgress, showFetch } from "./fetch.js";
-import { checkGrabs, clearGrabs, grab, grabMany, onGrabs, paintSheet, peek } from "./grabs.js";
+import { checkGrabs, clearGrabs, grab, onGrabs, paintSheet, peek, refreshQuota } from "./grabs.js";
 import { closeLightbox, isLightboxOpen, stepLightbox } from "./lightbox.js";
 import { getIndex, post } from "./net.js";
 import { indexPost, loadPrefs, rememberChannel, savePrefs, state } from "./store.js";
 
 const SEARCH_PAUSE = 130;   // ms after the last keystroke before the grid moves
-// A batch this large asks first: the bot is pressed one job at a time.
-const ASK_ABOVE = 10;
 
 /* ---------- taking delivery of an archive ---------- */
 
@@ -31,7 +30,8 @@ function adopt(data) {
   state.saved = new Set(state.bookmarks.map((mark) => mark.id));
   // A remembered type the channel no longer uses would silently empty the
   // page, so it is dropped rather than left to look like a bug.
-  if (state.filters.kind && !(state.meta.categories || []).includes(state.filters.kind)) {
+  const categories = state.meta.categories || [];
+  if (state.filters.kind && (categories.length < 2 || !categories.includes(state.filters.kind))) {
     state.filters.kind = "";
   }
   chrome.paintChips();
@@ -110,42 +110,37 @@ async function sync() {
   }
 }
 
-/* ---------- a small question ---------- */
-
-/* Yes or no on a sheet, for the one action that spends many presses at once. */
-function confirmSheet({ title, text, ok }) {
-  return new Promise((resolve) => {
-    $("#confirm-title").textContent = title;
-    $("#confirm-text").textContent = text;
-    $("#confirm-ok").textContent = ok;
-    show($("#confirm"), true);
-    $("#confirm-ok").focus();
-    const done = (answer) => {
-      show($("#confirm"), false);
-      $("#confirm-ok").onclick = $("#confirm-cancel").onclick = $("#confirm").onclick = null;
-      resolve(answer);
-    };
-    $("#confirm-ok").onclick = () => done(true);
-    $("#confirm-cancel").onclick = () => done(false);
-    $("#confirm").onclick = (ev) => { if (ev.target === $("#confirm")) done(false); };
-  });
-}
-
 async function getShown() {
   const posts = chrome.gettable();
   if (!posts.length) return;
-  if (posts.length > ASK_ABOVE) {
-    const pause = state.meta.press_pause;
-    const ok = await confirmSheet({
-      title: `Queue ${posts.length.toLocaleString()} downloads?`,
-      text: "They wait in the queue and the bot is asked for them one at a time"
-        + (pause ? `, at least ${pause} seconds apart` : "") + ". Anything already on disk is left out.",
-      ok: `Queue ${posts.length.toLocaleString()}`,
-    });
-    if (!ok) return;
+  const review = $("#confirm");
+  const text = $("#confirm-text");
+  const output = $("#confirm-books");
+  const cancel = $("#confirm-cancel");
+  let closed = false;
+  const close = () => {
+    closed = true;
+    show(review, false);
+    output.replaceChildren();
+    $("#get-shown").focus();
+  };
+  cancel.onclick = close;
+  review.onclick = (ev) => { if (ev.target === review) close(); };
+  show(review, true);
+  show(text, true);
+  cancel.focus();
+  const groups = [];
+  let failed = 0;
+  for (const [i, post_] of posts.entries()) {
+    text.textContent = `Opening share ${i + 1} of ${posts.length}…`;
+    const claim = await peek(post_, { quiet: true });
+    if (closed) return;
+    if (claim) groups.push({ post: post_, claim });
+    else failed++;
   }
-  await grabMany(posts);
-  chrome.paintGetShown();
+  show(text, failed > 0);
+  text.textContent = failed ? `Could not open ${failed} ${failed === 1 ? "share" : "shares"}. Close and try again to review them.` : "";
+  if (groups.length) output.replaceChildren(bookPicker(groups, { batch: true, onQueued: close }));
 }
 
 /* ---------- choosing ---------- */
@@ -191,8 +186,7 @@ function bindControls() {
     feed.applyFilter();
     chrome.paintHead();
   };
-  // The segmented choices: where the files are, whether they are here, the order.
-  for (const [box, key] of [["#source", "source"], ["#have", "have"], ["#sort", "sort"]]) {
+  for (const [box, key] of [["#have", "have"], ["#sort", "sort"]]) {
     $(box).addEventListener("click", (ev) => {
       const chip = ev.target.closest("[data-value]");
       if (!chip || state.filters[key] === chip.dataset.value) return;
@@ -214,6 +208,11 @@ function bindControls() {
   $("#get-shown").onclick = getShown;
   $("#alert-dismiss").onclick = clearAlarm;
   document.addEventListener("tmw:who", (ev) => chrome.setWho(ev.detail));
+  document.addEventListener("tmw:choose-books", (ev) => {
+    choose(ev.detail, true);
+    requestAnimationFrame(focusBooks);
+  });
+  document.addEventListener("tmw:book-slots", updateBookPickers);
   document.addEventListener("tmw:job", (ev) => {
     const hit = state.index.find((p) => p.job === ev.detail);
     if (hit && chrome.gotoShare(hit.id)) showTab("detail");
@@ -238,6 +237,7 @@ function bindControls() {
   $("#grabs-open").onclick = () => openDock("queue");
   $("#queue-open").onclick = () => openDock("queue");
   $("#grabs-clear").onclick = clearGrabs;
+  $("#quota-refresh").onclick = refreshQuota;
 
   bindFetch();
   $("#help-open").onclick = () => chrome.showHelp(true);
@@ -268,6 +268,7 @@ function bindWindow() {
   window.addEventListener("resize", () => {
     clearTimeout(resizing);
     resizing = setTimeout(() => {
+      chrome.paintHead();
       sizeBar();
       feed.relayout();
       chrome.markRail();
@@ -285,6 +286,10 @@ function bindWindow() {
 
 function bindKeys() {
   document.addEventListener("keydown", (ev) => {
+    if (!$("#confirm").hidden) {
+      if (ev.key === "Escape") $("#confirm-cancel").click();
+      return;
+    }
     const inField = ev.target && ev.target.matches && ev.target.matches("input, select, textarea");
     if (inField) {
       if (ev.key === "Escape") {
@@ -298,10 +303,6 @@ function bindKeys() {
       return;
     }
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    if (!$("#confirm").hidden) {
-      if (ev.key === "Escape") $("#confirm-cancel").click();
-      return;
-    }
 
     if (ev.key === "Escape") {
       // One thing at a time, innermost first.
@@ -330,8 +331,8 @@ function bindKeys() {
       ArrowUp: () => { feed.stepRow(-1); onCard(); },
       Home: () => { if (feed.view.order.length) feed.setHere(feed.view.order[0]); },
       End: () => { if (feed.view.order.length) feed.setHere(feed.view.order[feed.view.order.length - 1]); },
-      Enter: () => { const p = focused(); if (p) peek(p).then((claim) => { if (claim) feed.refreshJobs([p.job]); }); },
-      d: () => { const p = focused(); if (p) grab(p, { force: false }); },
+      Enter: () => { const p = focused(); if (p) grab(p, { previewOnly: true }); },
+      d: () => { const p = focused(); if (p) grab(p); },
       c: () => { const p = focused(); if (p) copy(p.job, "Job id copied"); },
       b: bookmarkFocused,
       1: () => (dockFixed() ? showTab("detail") : openDock("detail")),

@@ -1,5 +1,8 @@
 import { api, esc, fmtCount, isActive, prefs, toast } from './api.js';
 import { mountAdd } from './add.js';
+import { mountArchive } from './archive.js';
+import { mountArchiveHash } from './archive_hash.js';
+import { mountArtist, mountArtists } from './artists.js';
 import { I } from './icons.js';
 import { mountInbox, inboxSince } from './inbox.js';
 import { mountJobs } from './jobs.js';
@@ -245,6 +248,10 @@ async function show() {
     else if (parts[0] === 'recent') { setNav('recent'); out = await mountInbox(main); }
     else if (parts[0] === 'jobs') { setNav('jobs'); out = mountJobs(main, getCreators); }
     else if (parts[0] === 'links') { setNav('links'); out = await mountLinks(main, params); }
+    else if (parts[0] === 'archive' && parts[1] === 'hash' && parts[2]) { setNav('archive'); out = mountArchiveHash(main, parts[2]); }
+    else if (parts[0] === 'archive') { setNav('archive'); out = await mountArchive(main, params); }
+    else if (parts[0] === 'artists') { setNav('artists'); out = await mountArtists(main, params); }
+    else if (parts[0] === 'artist' && parts[1]) { setNav('artists'); out = await mountArtist(main, parts[1], params); }
     else if (parts[0] === 'settings') { setNav('settings'); out = await mountSettings(main); }
     else if (parts[0] === 'migrate' && parts[1]) { setNav(''); await mountMigrate(main, decodeURIComponent(parts[1]), params); }
     else { setNav('overview'); out = await mountHome(main, creators); }
@@ -351,7 +358,7 @@ on('online', (up) => {
   if (!up) patchRows(foot, [{ key: 'offline', html: '<span class="lvl-error">Cannot reach the server. Is it running?</span>' }]);
 });
 
-const JOB_WORD = { probe: 'Fanbox check', sync: 'Sync', download: 'Download', subscriptions: 'Refresh plans', migration: 'Migration', move: 'Move folder', link_check: 'Check links', link_fetch: 'Fetch links' };
+const JOB_WORD = { probe: 'Fanbox check', sync: 'Sync', download: 'Download', subscriptions: 'Refresh plans', migration: 'Migration', move: 'Move folder', link_check: 'Check links', link_fetch: 'Fetch links', archive_scan: 'Archive scan', archive_hash: 'Archive hash check' };
 
 on('state', (state) => {
   const running = state.jobs.filter((j) => j.status === 'running');

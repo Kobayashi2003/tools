@@ -25,17 +25,23 @@ const pickerOpen = () => !$("#channel-list").hidden;
  * a tab while it is open. */
 const isTab = (entry) => entry.cached || /recommendation/.test(entry.name);
 const tabLabel = (name) => name.replace(/-recommendations?$/, "").replace(/-/g, " ");
+const compactBar = matchMedia("(max-width: 930px)");
 
 function paintChannels() {
   const open = (state.meta.channel && state.meta.channel.channel_id) || state.channel;
   let list = state.meta.channels || [];
   if (!list.length && open) list = [{ id: open, name: state.meta.channel.name || open, cached: true }];
-  const tabs = list.filter((entry) => isTab(entry) || entry.id === open);
+  const short = compactBar.matches;
+  const candidates = list.filter(isTab);
+  const visible = short
+    ? candidates.filter((entry) => /^(book|manga)$/i.test(tabLabel(entry.name))).slice(0, 2)
+    : candidates.slice(0, 6);
+  const tabs = list.filter((entry) => visible.includes(entry) || entry.id === open);
   const rest = list.filter((entry) => !tabs.includes(entry));
 
   // The head repaints on every crawl tick; rebuilding the lists under the
   // pointer would throw away where the reader had got to in them.
-  const drawn = JSON.stringify([open, list.map((entry) => [entry.id, entry.name, !!entry.cached])]);
+  const drawn = JSON.stringify([open, short, list.map((entry) => [entry.id, entry.name, !!entry.cached])]);
   if (drawn !== channelsDrawn) {
     channelsDrawn = drawn;
     $("#tabs").replaceChildren(...tabs.map((entry) => el("button", {
@@ -55,7 +61,11 @@ function paintChannels() {
         onpointermove: () => setActive(i, false),
       }, [el("span", { class: "pick-name", text: "#" + entry.name })]));
     });
-    show($("#channel-more"), rest.length > 0);
+    if (short) box.appendChild(el("div", {
+      class: "pick-opt pick-discord", id: "channel-discord", role: "option", "data-id": "discord",
+      text: "Discord ↗", onclick: () => choose("discord"), onpointermove: () => setActive(rest.length, false),
+    }));
+    show($("#channel-more"), short || rest.length > 0);
   }
   if (open) state.channel = open;
 }
@@ -85,7 +95,8 @@ function showPicker(on, refocus = false) {
 
 function choose(id) {
   showPicker(false, true);
-  picked(id);
+  if (id === "discord") $("#channel-link").click();
+  else picked(id);
 }
 
 /* Type a letter to jump to the next channel that starts with it. */
@@ -143,18 +154,10 @@ export function bindChannels(onPick) {
 function counts() {
   const total = state.meta.display.in_scope ?? state.index.length;
   const shown = feed.countShown();
-  const bits = [`<b>${total.toLocaleString()}</b> recommendations`];
-  if (shown !== total) bits.push(`<b>${shown.toLocaleString()}</b> shown`);
+  const bits = [shown === total
+    ? `<b>${total.toLocaleString()}</b> shares`
+    : `<b>${shown.toLocaleString()}</b> / ${total.toLocaleString()} shown`];
   if (state.taken.size) bits.push(`${state.taken.size.toLocaleString()} fetched`);
-  const cover = state.meta.coverage || {};
-  if (cover.messages) {
-    const from = fmtDay(cover.oldest_at).slice(-4);
-    const to = fmtDay(cover.newest_at).slice(-4);
-    const mark = cover.complete
-      ? `<span class="cover-mark" title="Read back to the channel's first message">●</span>`
-      : `<span class="cover-mark" title="Older messages not read yet — Fetch reads more">○</span>`;
-    bits.push(`${cover.messages.toLocaleString()} msgs ${from === to ? from : from + "–" + to} ${mark}`);
-  }
   if (state.meta.offline) bits.push("offline");
   return bits.join("  ·  ");
 }
@@ -209,14 +212,14 @@ export function paintGetShown() {
   show(button, n > 0);
   if (n) {
     button.textContent = `Get ${n.toLocaleString()} shown`;
-    button.title = `Queue the ${n.toLocaleString()} shown recommendations that are not on disk yet`;
+    button.title = `Choose books from ${n.toLocaleString()} shown recommendations`;
   }
 }
 
-/* The segmented choices: where the files are, whether they are here, the order. */
+/* Download status and sort order. */
 export function paintSegs() {
   const f = state.filters;
-  for (const [box, key] of [["#source", "source"], ["#have", "have"], ["#sort", "sort"]]) {
+  for (const [box, key] of [["#have", "have"], ["#sort", "sort"]]) {
     for (const chip of $$(`${box} [data-value]`)) chip.setAttribute("aria-pressed", chip.dataset.value === f[key] ? "true" : "false");
   }
   $("#rail").classList.toggle("off", f.sort === "love");
@@ -225,7 +228,10 @@ export function paintSegs() {
 export function paintChips() {
   const box = $("#chips");
   box.textContent = "";
-  for (const name of state.meta.categories || []) {
+  const categories = state.meta.categories || [];
+  show(box, categories.length > 1);
+  if (categories.length < 2) return;
+  for (const name of categories) {
     box.appendChild(el("button", {
       class: "chip",
       "aria-pressed": state.filters.kind === name ? "true" : "false",
@@ -254,7 +260,7 @@ export function setWho(name) {
 }
 
 export function resetFilters() {
-  Object.assign(state.filters, { q: "", kind: "", source: "", savedOnly: false, have: "", who: "" });
+  Object.assign(state.filters, { q: "", kind: "", savedOnly: false, have: "", who: "" });
   $("#search").value = "";
   $("#saved-only").checked = false;
   savePrefs();
