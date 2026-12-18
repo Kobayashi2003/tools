@@ -2,8 +2,12 @@
 
 ## Scope and routing
 
-- Use the [skill index](README.md#choose-an-organizer) to select the organizer or standalone skill. Carry the requested works, releases, and research, acquisition, or placement scope through each handoff.
+- Use the [skill index](README.md#choose-an-organizer) to select the organizer or standalone skill. Pass the requested works, releases, sites, and actions to each phase. Local-only tasks stay offline. Research alone does not include downloading the target files or changing the collection. Honor explicit exclusions and existing site-specific spending permissions.
 - Update the [skill catalog and dependencies](README.md#skill-dependencies) when adding, moving, renaming, or removing a skill, or when its calls to other skills change.
+
+## Investigation and reporting
+
+Apply the [site coverage and reporting rules](_shared/organization-report.md) to each requested phase, including standalone research. Use the two checklists for collection jobs and the relevant results for a standalone request. Keep private reports, share links, passwords and generated pages outside the repository. Only the login tools may store site sessions in their ignored local folders.
 
 ## Targets and working area
 

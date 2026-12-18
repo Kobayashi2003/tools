@@ -5,7 +5,7 @@ description: 2DFanにログインするときに使う。保存済みCookieの�
 
 # 2DFan のログイン
 
-Galgame ディレクトリから実行する。
+GalgameTools ディレクトリから実行する。
 
 ```powershell
 uv run --no-project --with playwright python skills/login/site_login.py check 2dfan

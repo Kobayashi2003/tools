@@ -1,13 +1,13 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const providers = ["AList", "绯月", "KHInsider", "PikPak"];
+
 const marketLabels = new Map([
-  ["绯月", "緋月"], ["煤炉", "メルカリ"], ["骏河屋", "駿河屋"], ["Sofmap", "ソフマップ"],
+  ["绯月", "緋月"], ["Mercari", "メルカリ"], ["Surugaya", "駿河屋"], ["ero-voice", "Seesaa Wiki"], ["煤炉", "メルカリ"], ["骏河屋", "駿河屋"], ["Sofmap", "ソフマップ"],
 ]);
 const displayMarket = name => marketLabels.get(name) ?? name;
-const markets = ["メルカリ", "Yahoo!", "駿河屋"];
-const searchText = value => value.normalize("NFKC").toLocaleLowerCase();
+const markets = [...reviewDefaults.offers, "Yahoo!"];
+const searchText = value => String(value).normalize("NFKC").toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96));
 const unclassifiedCategory = "分类待确认";
 const categories = {
   "广播剧": "ドラマ", "语音": "ボイス", "现场演出": "ライブ", "广播节目": "ラジオ",
@@ -65,8 +65,8 @@ const budgetLimitCny = 100;
 const budgetLimitLabel = budgetLimitCny + "元";
 
 const stateLabels = {
-  archived: "整理済み", online: "入手可能な音源あり", sale: "販売中", verify: "要確認", history: "過去の情報",
-  "no-channel": "入手先を確認できず", unchecked: "未調査あり", purchased: "購入済み", included: "所持品に収録", reissued: "復刻版を所持",
+  archived: "整理済み", online: "入手可能な音源あり", sale: "販売中", blocked: "確認不可", complete: "全件調査済み", verify: "要確認", history: "過去の情報",
+  "no-channel": "入手先を確認できず", unchecked: "未調査・記録なし", purchased: "購入済み", included: "所持品に収録", reissued: "復刻版を所持",
   "to-buy": "購入予定", unobtainable: "入手困難", retired: "収集対象外",
   "high-price": "予算超過", "non-high-price": "予算内", upgrade: "音質の改善が必要", partial: "一部所持",
   alternate: "別版を所持", unverified: "所持状況未確認", pending: "対応待ち", missing: "未所持"
@@ -87,11 +87,13 @@ const filterGroups = [
   { id: "price", band: "acquisition", label: "予算（" + budgetLimitLabel + "）", mode: "single", filters: ["high-price", "non-high-price"] },
   { id: "local", band: "context", label: "所持状況", mode: "any",
     filters: ["missing", "partial", "upgrade", "purchased", "included", "reissued", "alternate", "archived", "unverified"] },
-  { id: "review", band: "context", label: "調査状況", mode: "all", filters: ["verify", "unchecked", "history"] },
+  { id: "review", band: "context", label: "調査状況", mode: "any", filters: ["complete", "verify", "blocked", "unchecked", "history"] },
   { id: "special", band: "custom", label: "その他の条件", mode: "all", filters: [] }
 ];
 const filterModes = { single: "1つだけ", any: "いずれかに一致", all: "すべてに一致" };
 const manualStates = [
+  { id: "purchased", storageName: "purchased", entries: new Set() },
+  { id: "not-purchased", storageName: "not-purchased", entries: new Set(), internal: true },
   { id: "to-buy", storageName: "to-buy", entries: new Set() },
   { id: "unobtainable", storageName: "unobtainable", entries: new Set() },
   { id: "retired", storageName: "retired", entries: new Set() }
@@ -106,15 +108,16 @@ const priorityStates = [
   ["P4 整理済み", ["archived"]],
   [stateLabels.unverified, ["unverified"]]
 ];
-const priority = entry => priorityStates.find(([, states]) => states.includes(entry.localState))?.[0];
+const priority = entry => priorityStates.find(([, states]) => states.includes(ownership(entry)))?.[0];
 const sourceLabels = {
   valid: "入手可能", verify: stateLabels.verify, blocked: "取得できず", expired: "リンク切れ", lead: "参考情報",
   not_found: "該当なし", unchecked: "未調査"
 };
 const offerLabels = {
+  blocked: "確認不可",
   available: "販売中", verify: stateLabels.verify, sold: "取引終了・売り切れ",
   out_of_stock: "在庫切れ", removed: "掲載終了", buyback: "買取情報", lead: "参考情報",
-  not_found: "該当なし", unchecked: "未調査", not_applicable: "入手可能な音源あり"
+  not_found: "該当なし", unchecked: "未調査", not_applicable: "旧記録・調査省略"
 };
 const foldedStatuses = new Set(["not_found", "unchecked", "not_applicable"]);
 const splitView = matchMedia("(min-width: 1000px) and (min-height: 540px)");
@@ -214,21 +217,30 @@ function copyButton(label, value) {
 
 function channel(name, entries, price, owner) {
   const section = element("div", "", "channel");
+  section.dataset.seller = name;
   section.append(element("h3", displayMarket(name)));
   for (const entry of entries) {
     const result = element("div", "", "channel-entry");
     const line = element("div", "", "line");
-    const status = (price ? offerLabels : sourceLabels)[entry.status];
+    const status = (entry.refreshCheck?.confirmed === false ? "前回 " : "") + (price ? offerLabels : sourceLabels)[entry.status];
     line.append(badge(status, entry.status));
     const url = price ? entry.url : shareUrl(entry.url, entry.extractionCode);
     const link = url && webLink(url, displayCaption(entry.label) || (price ? "商品ページ" : "配布・共有ページ"));
     const post = entry.postUrl && webLink(entry.postUrl, "投稿");
     if (link) line.append(link);
     if (post) line.append(post);
-    for (const value of [displayPrice(entry.price), ...[entry.shipping, entry.saleType, entry.formats, entry.region].map(offerField), entry.checkedAt]) {
-      if (value) line.append(element("span", value, "meta"));
-    }
+    if (entry.checkedAt) line.append(element("time", entry.checkedAt, "meta"));
     result.append(line);
+    const fields = element("div", "", "listing-fields");
+    for (const [label, value] of [["価格", displayPrice(entry.price)], ["送料", offerField(entry.shipping)], ["販売形態", offerField(entry.saleType)],
+        ["形式", offerField(entry.formats)], ["地域", offerField(entry.region)], ["ファイル名", entry.fileName],
+        ["容量", entry.size], ["確認範囲", entry.verifiedThrough], ["消費KFB", entry.kfb == null ? null : String(entry.kfb)], ["共有コード", entry.extractionCode], ["解凍パスワード", entry.archivePassword]]) {
+      if (!value) continue;
+      const pair = element("span");
+      pair.append(element("small", label), element("strong", value));
+      fields.append(pair);
+    }
+    if (fields.childElementCount) result.append(fields);
     const actions = element("div", "", "actions");
     if (link) actions.append(copyButton(price ? "商品リンクをコピー" : "リンクをコピー", link.href));
     if (post) actions.append(copyButton("投稿リンクをコピー", post.href));
@@ -277,8 +289,8 @@ function lookupSection(title, names, records, { price = false, reviewChannels = 
   const confirmedStatus = price ? "available" : "valid";
   for (const name of new Set([...names, ...reviewChannels])) {
     const results = channelRows(records, name, reviewChannels.includes(name), recheckSkipped);
-    const usable = results.filter(result => result.status === confirmedStatus);
-    const pending = results.filter(result => result.status === "verify");
+    const usable = results.filter(result => price ? hasStock(result) : result.status === confirmedStatus);
+    const pending = results.filter(result => result.status === "verify" || (price && result.status === "available" && !hasStock(result)));
     const other = results.filter(result => foldedStatuses.has(result.status));
     const clues = results.filter(result => result.status !== confirmedStatus &&
       result.status !== "verify" && !foldedStatuses.has(result.status));
@@ -380,12 +392,13 @@ function money(text, fallback) {
   return currency && Number.isFinite(amount) ? { amount, currency } : null;
 }
 
-function lowestPurchasePrice(entry) {
+function lowestPurchasePrice(entry, shop) {
   let best = null;
   for (const [list, digital] of [[entry.offers, false], [entry.digitalOffers, true]]) {
     for (const [store, offers] of Object.entries(list || {})) {
       for (const offer of offers) {
-        if (offer.status !== "available" || /当前出价|現在価格|入札中/.test(offer.saleType)) continue;
+        if (shop && siteName(store, offer) !== shop) continue;
+        if (!hasStock(offer) || /当前出价|現在価格|入札中/.test(offer.saleType)) continue;
         const price = offer.priceForTarget || money(
           offer.price?.normalize("NFKC").replace(/\s*\(限时[^)]*\)$/, ""), quoteCurrency(store, offer)
         );
@@ -397,7 +410,7 @@ function lowestPurchasePrice(entry) {
         const cny = price.amount * rates.cnyPerUnit[price.currency] + (shippingRate ? shipping.amount * shippingRate : 0);
         if (!best || cny < best.cny) {
           const freight = digital ? "ダウンロード" : freeShipping ? "送料無料" : shippingRate ? "送料込み" : "送料未確定";
-          best = { cny, store, freight };
+          best = { cny, store: siteName(store, offer), freight };
         }
       }
     }
@@ -409,67 +422,57 @@ function isSourceReviewDeferred(entry) {
   return sourceReviewDeferred && entry.sourceReviewActive !== true;
 }
 
-function offerReview(entry, kind, online) {
-  const records = Object.create(null);
-  for (const [name, rows] of Object.entries(entry[kind] || {})) {
-    (records[displayMarket(name)] ??= []).push(...rows);
-  }
-  if (entry.localState === "archived") return { records, reviewChannels: [], recheckSkipped: false };
-  if (entry.offerReviewScope) {
-    const reviewChannels = [...new Set((entry.offerReviewScope[kind] || []).map(displayMarket))];
-    return { records, reviewChannels, recheckSkipped: true };
-  }
-  const defaultStores = kind === "offers" && (isSourceReviewDeferred(entry) || !online) ? markets : [];
-  const reviewChannels = [...new Set([...defaultStores, ...Object.keys(records)])];
-  return { records, reviewChannels, recheckSkipped: false };
+const manualMark = entry => manualStates.findLast(state => state.entries.has(entry.id));
+function ownership(entry) {
+  if (entry.localState === "archived") return "archived";
+  const mark = manualMark(entry)?.id;
+  if (mark === "purchased") return "purchased";
+  if (entry.localState === "purchased" && mark) return "missing";
+  return entry.localState;
 }
 
-function hasUncheckedChannel(records, names, recheckSkipped = false) {
-  return names.some(name => channelRows(records, name, true, recheckSkipped).some(row => row.status === "unchecked"));
-}
-
-function flags({ entry, purchasePrice }) {
-  const localState = entry.localState;
+function flags({ entry, purchasePrice, sites, shops }) {
+  const local = ownership(entry);
   const special = entry.statusFilterIds || [];
-  if (localState === "archived") return ["archived", ...special];
   const sources = Object.values(entry.sources || {}).flat();
   const sales = [...Object.values(entry.offers || {}), ...Object.values(entry.digitalOffers || {})].flat();
-  const online = sources.some(source => source.status === "valid");
-  const forSale = sales.some(offer => offer.status === "available");
-  const needsVerification = [...sources, ...sales].some(record => record.status === "verify");
-  const hasHistory = sources.some(source => ["expired", "lead"].includes(source.status) ||
-    (source.status === "blocked" && (source.url || source.postUrl))) ||
-    sales.some(offer => ["sold", "out_of_stock", "removed", "buyback", "lead"].includes(offer.status));
-  const unknown = (!isSourceReviewDeferred(entry) && hasUncheckedChannel(entry.sources, providers)) ||
-    ["offers", "digitalOffers"].some(kind => {
-      const { records, reviewChannels, recheckSkipped } = offerReview(entry, kind, online);
-      return hasUncheckedChannel(records, reviewChannels, recheckSkipped);
-    });
-  const result = [localState];
+  const online = sources.some(row => row.status === "valid");
+  const result = new Set([local, ...special]);
+  if (local === "purchased" && ["included", "reissued", "alternate", "partial", "upgrade"].includes(entry.localState)) {
+    result.add(entry.localState);
+  }
   const mark = manualMark(entry);
-  if (mark) result.push(mark.id);
-  else if (["missing", "partial", "upgrade"].includes(localState)) result.push("pending");
-  if (online) result.push("online");
-  if (forSale) result.push("sale");
-  if (!online && !forSale) result.push("no-channel");
-  if (purchasePrice) result.push(purchasePrice.cny > budgetLimitCny ? "high-price" : "non-high-price");
-  if (needsVerification) result.push("verify");
-  if (unknown) result.push("unchecked");
-  if (hasHistory) result.push("history");
-  return [...result, ...special];
+  if (local !== "archived" && mark && !mark.internal) result.add(mark.id);
+  else if (["missing", "partial", "upgrade"].includes(local)) result.add("pending");
+  if (online) result.add("online");
+  if (shops.length) result.add("sale");
+  const incomplete = sites.filter(site => !site.done);
+  if (sites.length && !incomplete.length) result.add("complete");
+  for (const site of incomplete) result.add(site.state);
+  if (!online && !shops.length && sites.some(site => /^(sources|offers|digitalOffers)\//.test(site.key)) &&
+      !incomplete.some(site => /^(sources|offers|digitalOffers)\//.test(site.key))) result.add("no-channel");
+  if (purchasePrice) result.add(purchasePrice.cny > budgetLimitCny ? "high-price" : "non-high-price");
+  if (sources.some(row => ["expired", "lead"].includes(row.status)) ||
+      sales.some(row => ["sold","out_of_stock","removed","buyback","lead"].includes(row.status))) result.add("history");
+  return [...result];
 }
-
-const manualMark = entry => manualStates.findLast(state => state.entries.has(entry.id));
 
 function updateReleaseBadges(info) {
   const { entry, chips } = info;
   info.states = flags(info);
-  chips.replaceChildren(badge(priority(entry), "priority " + entry.localState));
+  chips.replaceChildren(badge(priority(entry), "priority " + ownership(entry)));
   if (combinedView) chips.append(element("span", entry.company, "meta company-name"));
-  for (const status of info.states.filter(value => !["pending", "missing", "archived", "unverified"].includes(value))) {
+  for (const status of info.states.filter(value => !["pending", "missing", "archived", "unverified", "history", "unchecked", "sale"].includes(value))) {
     const special = specialLabels.has(status);
     chips.append(badge(special ? specialLabels.get(status) : stateLabels[status], special ? entry.localState : status));
   }
+  if (info.shops.length) {
+    const selectedShop = $("shop").value;
+    const sellers = selectedShop && info.shops.includes(selectedShop) ? selectedShop : info.shops.join("・");
+    const cost = info.purchasePrice ? "　約" + info.purchasePrice.cny.toFixed(2) + "元" : "";
+    chips.append(element("span", sellers + cost, "sellers"));
+  }
+  if (info.sites.length) chips.append(element("span", "調査 " + (info.sites.length - info.gaps) + "/" + info.sites.length, "ratio"));
   for (const state of manualStates) {
     const button = info.markButtons?.[state.id];
     if (!button) continue;
@@ -483,8 +486,9 @@ function updateReleaseBadges(info) {
 function toggleMark(info, state, button) {
   const { entry } = info;
   const restoreFocus = document.activeElement === button;
-  const marked = manualMark(entry) !== state;
-  const next = marked ? state : manualStates.find(other => other !== state && other.entries.has(entry.id));
+  const marked = !info.states.includes(state.id);
+  const next = marked ? state : (entry.localState === "purchased" && state.id === "purchased" ?
+    manualStates.find(other => other.internal) : undefined);
   let saved = true;
   try {
     if (next) localStorage.setItem(next.keyPrefix + entry.id, "1");
@@ -504,7 +508,22 @@ function toggleMark(info, state, button) {
     const nextControl = visibleReleases.includes(selectedRelease) ? selectedRelease.control : null;
     (nextControl ?? $("query")).focus();
   }
-  notify(saved ? (next ? `「${stateLabels[next.id]}」に設定しました` : "設定を解除しました") : "ブラウザーに保存できません。このページを開いている間だけ設定が有効です");
+  notify(saved ? (next && !next.internal ? `「${stateLabels[next.id]}」に設定しました` : "設定を解除しました") : "ブラウザーに保存できません。このページを開いている間だけ設定が有効です");
+}
+
+function releaseData(entry) {
+  const validLinks = Object.values(entry.sources || {}).flatMap(rows => rows
+    .filter(source => source.status === "valid")
+    .map(source => webUrl(shareUrl(source.url, source.extractionCode))).filter(Boolean));
+  const groups = reviewGroups(entry);
+  const sites = groups.flatMap(group => group.sites);
+  const shops = [...new Set(groups.filter(g => g.offers).flatMap(g => Object.keys(g.records).filter(n => g.records[n].some(hasStock))))];
+  return { validLinks, purchasePrice: lowestPurchasePrice(entry, $("shop").value),
+    sites, groups, shops, gaps: sites.filter(s => !s.done).length,
+    search: searchText([entry.company, entry.title, entry.catalog, entry.work, categoryLabel(entry.category),
+      entry.note, entry.filename, entry.localPath, entry.localEvidence, entry.edition, entry.medium, entry.bonusStore, entry.contents, ...shops,
+      ...groups.flatMap(g => Object.entries(g.records).flatMap(([k, rows]) => [k, ...rows.flatMap(r => [r.label, r.note, r.formats, r.fileName, r.url])])),
+      ...Object.keys(entry.offers || {}), ...Object.keys(entry.sources || {}), ...(entry.ownedAudio || []).map(a => a.title)].join(" ")) };
 }
 
 function release(entry) {
@@ -516,6 +535,7 @@ function release(entry) {
   control.setAttribute("aria-label", entry.title);
   const cover = entry.artwork?.find(art => art.kind === "Cover") || entry.artwork?.[0];
   const coverUrl = cover && relativeUrl(cover.path);
+  if (!coverUrl) control.append(element("span", "♪", "thumb blank"));
   if (coverUrl) {
     const image = element("img", "", "thumb");
     image.width = 26;
@@ -537,11 +557,7 @@ function release(entry) {
   inline.id = "details-" + entry.id;
   inline.hidden = true;
   article.append(row, inline);
-  const validLinks = providers.flatMap(name => (entry.sources?.[name] || [])
-    .filter(source => source.status === "valid")
-    .map(source => webUrl(shareUrl(source.url, source.extractionCode))).filter(Boolean));
-  const info = { article, control, inline, entry, chips, validLinks, purchasePrice: lowestPurchasePrice(entry), open: false,
-    search: searchText(JSON.stringify(entry)) };
+  const info = { article, control, inline, entry, chips, open: false, ...releaseData(entry) };
   updateReleaseBadges(info);
   control.addEventListener("click", () => {
     if (splitView.matches) selectRelease(info);
@@ -568,13 +584,26 @@ function release(entry) {
 }
 
 function releaseDetail(releaseInfo) {
-  const { entry, states } = releaseInfo;
+  const { entry, groups } = releaseInfo;
   const body = element("div", "", "detail");
   const heading = element("div", "", "detail-heading");
+  const cover = entry.artwork?.find(a => a.kind === "Cover") || entry.artwork?.[0];
+  if (cover && relativeUrl(cover.path)) {
+    const link = element("a", "", "jacket");
+    link.href = relativeUrl(cover.path);
+    link.target = "_blank";
+    const art = element("img");
+    art.src = link.href;
+    art.alt = displayCaption(cover.label);
+    link.append(art);
+    heading.append(link);
+  }
   const title = element("h2", entry.title);
   title.lang = "ja";
-  heading.append(title, copyButton("商品名をコピー", entry.title));
-  const lookup = element("div");
+  const headingInfo = element("div", "", "heading-info");
+  headingInfo.append(element("p", [entry.company, categoryLabel(entry.category), entry.catalog].filter(Boolean).join("　"), "meta"), title);
+  heading.append(headingInfo, copyButton("商品名をコピー", entry.title));
+  const lookup = element("div", "", "lookup");
   const workItems = releases.filter(info => info.entry.company === entry.company && info.entry.work === entry.work
     && refreshable(info));
   if (workItems.length) {
@@ -585,30 +614,30 @@ function releaseDetail(releaseInfo) {
     actions.append(button);
     lookup.append(actions);
   }
-  const deferred = isSourceReviewDeferred(entry);
-  const sources = lookupSection("音源の入手先", providers, entry.sources, { reviewChannels: deferred ? [] : providers });
-  if (deferred) sources.append(element("p", "音源は調査済みの入手先のみ表示しています。", "note"));
-  lookup.append(sources);
-  const physical = offerReview(entry, "offers", states.includes("online"));
-  const stores = [...new Set([...markets, ...Object.keys(physical.records)])];
-  if (physical.reviewChannels.length || stores.some(name => physical.records[name]?.length)) {
-    lookup.append(lookupSection("ショップ・中古出品", stores, physical.records, {
-      price: true, reviewChannels: physical.reviewChannels, recheckSkipped: physical.recheckSkipped, owner: releaseInfo,
-    }));
+  for (const group of groups.filter(g => !g.info)) {
+    const names = [...new Set([...group.names, ...Object.keys(group.records)])];
+    if (!names.length) continue;
+    if ($("shop").value && group.offers) names.sort((a, b) => Number(b === $("shop").value) - Number(a === $("shop").value));
+    const label = {sources: "音源の入手先", offers: "店舗・中古出品", digitalOffers: "正規ダウンロード販売"}[group.kind];
+    const ratio = group.sites.length ? group.complete + " / " + group.sites.length + " 調査済み" :
+      group.deferred ? "調査保留・過去の記録" : "対象外・過去の記録";
+    const section = lookupSection(label, names, group.records, {
+      price: group.offers, reviewChannels: group.names, recheckSkipped: true, owner: releaseInfo
+    });
+    section.firstChild.append(element("span", ratio, "section-count"));
+    if ($("shop").value && group.offers && group.records[$("shop").value]?.some(hasStock)) {
+      section.classList.add("shop-match");
+      lookup.prepend(section);
+    } else lookup.append(section);
   }
-  const digital = offerReview(entry, "digitalOffers", states.includes("online"));
-  const digitalStores = Object.keys(digital.records);
-  if (digital.reviewChannels.length || digitalStores.length) {
-    lookup.append(lookupSection("正規ダウンロード販売", digitalStores, digital.records, {
-      price: true, reviewChannels: digital.reviewChannels, recheckSkipped: digital.recheckSkipped,
-    }));
-  }
+  if (!lookup.childElementCount) lookup.append(element("p", "入手先の調査は対象外です。", "note"));
+  if (workItems.length) lookup.append(lookup.querySelector(".work-tools"));
   const estimate = releaseInfo.purchasePrice;
   if (estimate && entry.localState !== "archived") {
     const text = `確認できた最安値は約${estimate.cny.toFixed(2)}元（人民元／${displayMarket(estimate.store)}・${estimate.freight}）`;
     const summary = element("p", text + " ", "note");
     summary.append(webLink(rates.sourceUrl, `換算レート（${rates.checkedAt}）`));
-    lookup.append(summary);
+    lookup.prepend(summary);
   }
 
   const reference = element("div");
@@ -618,13 +647,20 @@ function releaseDetail(releaseInfo) {
   for (const [label, value] of [["メーカー", combinedView && entry.company], ["作品名", entry.work], ["品番", entry.catalog], ["ファイル名", entry.filename], ["保存先", entry.localPath]]) {
     if (!value) continue;
     const paragraph = element("p", "", "note");
-    paragraph.append(label + " ", element("code", value));
+    paragraph.classList.add("fact");
+    paragraph.append(element("span", label), element("code", value));
     info.append(paragraph);
     actions.append(copyButton(label + "をコピー", value));
   }
   if (actions.childElementCount) info.append(actions);
-  for (const text of [categoryLabel(entry.category), displayCaption(entry.localFormat), displayCaption(entry.targetFormat), entry.localEvidence, entry.note]) {
-    if (text) info.append(element("p", text, "note"));
+  for (const [label, text] of [["分類", categoryLabel(entry.category)], ["発売日", entry.releaseDate],
+      ["対象版", entry.edition], ["媒体", entry.medium], ["特典元", entry.bonusStore], ["収録内容", entry.contents],
+      ["所持形式", displayCaption(entry.localFormat)], ["希望形式", displayCaption(entry.targetFormat)], ["所持記録", entry.localEvidence], ["調査メモ", entry.note]]) {
+    if (text) {
+      const p = element("div", "", "note fact");
+      p.append(element("span", label), element("p", text));
+      info.append(p);
+    }
   }
   for (const source of entry.references || []) {
     const link = webLink(source.url, displayCaption(source.label) || "発売情報");
@@ -637,14 +673,23 @@ function releaseDetail(releaseInfo) {
   const imageSection = element("section");
   const ownedAudio = ownedAudioSection(entry);
   imageSection.append(element("h2", ownedAudio ? "対象商品のジャケット・ブックレット・盤面" : "ジャケット・ブックレット・盤面"));
-  imageSection.append(entry.artwork?.length ? showArt(entry.artwork) : element("p", entry.artNote || "同じ版の画像はありません。", "note"));
+  if (entry.artwork?.length) imageSection.append(showArt(entry.artwork));
+  if (entry.artNote || !entry.artwork?.length) imageSection.append(element("p", entry.artNote || "同じ版の画像は未確認です。", "note"));
+  for (const [key, label] of Object.entries({Cover:"表紙", Back:"裏面", Disc:"盤面", Obi:"帯", BK:"冊子"})) {
+    const text = entry.artChecks?.[key];
+    if (text) {
+      const row = element("div", "", "note fact");
+      row.append(element("span", label), element("p", text));
+      imageSection.append(row);
+    }
+  }
   if (entry.localState !== "archived") {
     const mark = element("div", "", "actions mark-action");
     mark.setAttribute("role", "group");
     mark.setAttribute("aria-label", "収集状況の設定");
     mark.append(element("span", "収集状況の設定", "meta"));
     releaseInfo.markButtons = {};
-    for (const state of manualStates) {
+    for (const state of manualStates.filter(state => !state.internal)) {
       const button = element("button", stateLabels[state.id], "mark-toggle " + state.id);
       button.type = "button";
       button.addEventListener("click", () => toggleMark(releaseInfo, state, button));
@@ -652,11 +697,40 @@ function releaseDetail(releaseInfo) {
       mark.append(button);
     }
     updateReleaseBadges(releaseInfo);
-    reference.append(mark);
+    heading.append(mark);
   }
   if (ownedAudio) reference.append(ownedAudio);
   reference.append(info, imageSection);
-  body.append(heading, lookup, reference);
+  const nav = element("div", "", "detail-nav");
+  const total = releaseInfo.sites.length;
+  const count = total ? " " + (total - releaseInfo.gaps) + "/" + total : "";
+  const panes = [["入手先・販売", lookup], ["商品・画像", reference], ["調査記録" + count, reviewSummary(releaseInfo)]];
+  const target = activeDetail;
+  const choose = selected => {
+    if (selected === 2) {
+      const coverage = panes[2][1];
+      for (const item of coverage.querySelectorAll("[data-site]")) {
+        const match = item.dataset.site === $("site").value;
+        item.classList.toggle("active-site", match);
+        if (match) item.open = true;
+        item.closest(".coverage-row").classList.toggle("active-group", $("site").value.startsWith(item.dataset.site.split("/")[0] + "/"));
+      }
+    }
+    panes.forEach(([, pane], i) => {
+      pane.hidden = i !== selected;
+      nav.children[i].setAttribute("aria-pressed", String(i === selected));
+    });
+  };
+  for (const [i, [label, pane]] of panes.entries()) {
+    pane.id = "pane-" + i + "-" + entry.id;
+    const button = element("button", label);
+    button.setAttribute("aria-controls", pane.id);
+    button.addEventListener("click", () => { activeDetail = i; choose(i); });
+    nav.append(button);
+  }
+  releaseInfo.choose = choose;
+  choose(target);
+  body.append(heading, nav, ...panes.map(([, panel]) => panel));
   return body;
 }
 
@@ -669,7 +743,7 @@ function setExpanded(info, open) {
   info.open = open;
   info.inline.hidden = !open;
   info.control.setAttribute("aria-expanded", String(open));
-  if (open) mountDetail(info, info.inline);
+  if (open) { mountDetail(info, info.inline); info.choose(activeDetail); }
 }
 
 function selectRelease(info) {
@@ -684,6 +758,7 @@ function selectRelease(info) {
     info.control.tabIndex = 0;
     if (info.body?.parentElement !== pane) {
       mountDetail(info, pane);
+      info.choose(activeDetail);
       pane.scrollTop = 0;
     }
     pane.tabIndex = 0;
@@ -725,29 +800,94 @@ function matchesGroup(info, group) {
   return group.mode === "all" ? selected.every(hasState) : selected.some(hasState);
 }
 
-function refresh() {
-  const query = searchText($("query").value.trim());
+let activeDetail = 0;
+let filterShop = "";
+const collator = new Intl.Collator("ja", { numeric: true });
+function dateOrder(entry) {
+  const iso = entry.releaseDate?.replaceAll("-", "");
+  if (/^\d{8}$/.test(iso)) return Number(iso);
+  const key = entry.title.match(/^\[(\d{6})\]/)?.[1];
+  return key ? Number((Number(key.slice(0, 2)) >= 80 ? "19" : "20") + key) : 0;
+}
+function sortReleases(order) {
+  const ordered = [...releases].sort((a,b) => {
+    const x = a.entry, y = b.entry;
+    let diff = 0;
+    if (order === "price") diff = (a.purchasePrice?.cny ?? Infinity) - (b.purchasePrice?.cny ?? Infinity);
+    if (order === "gaps") diff = b.gaps - a.gaps;
+    if (order === "old" || order === "new") {
+      const dx = dateOrder(x), dy = dateOrder(y);
+      diff = dx && dy ? (dx - dy) * (order === "old" ? 1 : -1) : dy - dx;
+    }
+    return diff || rank(x) - rank(y) || (combinedView && collator.compare(x.company, y.company)) || collator.compare(x.title, y.title);
+  });
+  if (ordered.some((item,i) => item !== releases[i])) {
+    releases.splice(0, releases.length, ...ordered);
+    const focus = document.activeElement;
+    $("entries").replaceChildren(...ordered.map(item => item.article));
+    if (focus?.isConnected && document.activeElement !== focus) focus.focus({preventScroll: true});
+  }
+}
+function refresh(event) {
+  const query = searchText($("query").value.trim()).split(/\s+/);
+  const shop = $("shop").value;
+  const site = $("site").value;
+  const siteState = $("site-state").value;
+  const shopChanged = filterShop !== shop;
+  if (shopChanged) {
+    filterShop = shop;
+    activeDetail = 0;
+    for (const item of releases) {
+      item.purchasePrice = lowestPurchasePrice(item.entry, shop);
+      if (item.body) {
+        item.body.remove();
+        item.body = item.markButtons = item.choose = null;
+      }
+      updateReleaseBadges(item);
+    }
+  }
+  if (["site", "site-state"].includes(event?.target?.id)) activeDetail = site || siteState ? 2 : 0;
+  sortReleases($("sort").value);
   const company = $("company").value;
   const work = $("work").value;
   const category = $("category").value;
   const selectedPriority = $("priority").value;
-  const available = countStates(releases);
-  const matchingFields = releases.filter(({ entry, search }) =>
-    search.includes(query) &&
+  const base = releases.filter(info => {
+    const { entry, search } = info;
+    return query.every(term => search.includes(term)) && inSiteScope(info, site, siteState) &&
       (!company || company === entry.company) && (!work || work === entry.work) && (!category || category === entry.category) &&
-      (!selectedPriority || selectedPriority === priority(entry)));
+      (!selectedPriority || selectedPriority === priority(entry));
+  });
+  const matchingFields = base.filter(info => !shop || info.shops.includes(shop));
+  for (const option of $("priority").options) {
+    option.hidden = Boolean(option.value && option.value !== selectedPriority && !releases.some(info => priority(info.entry) === option.value));
+  }
   visibleReleases = matchingFields.filter(info => filterGroups.every(group => matchesGroup(info, group)));
   const visibleSet = new Set(visibleReleases);
   for (const info of releases) info.article.hidden = !visibleSet.has(info);
-  updateFilterButtons(available, matchingFields);
+  updateFilterButtons(matchingFields);
+  const extra = ["priority", "site", "site-state"].filter(id => $(id).value).length +
+    filterGroups.reduce((n,g) => n + g.selected.size, 0);
+  $("filter-toggle").textContent = extra ? "絞り込み（" + extra + "）" : "絞り込み";
   $("count").textContent = visibleReleases.length + " / " + releases.length + " 件";
   $("empty").hidden = visibleReleases.length > 0;
   copiedLinks = [...new Set(visibleReleases.flatMap(info => info.validLinks))];
   $("copy-visible").disabled = !copiedLinks.length;
+  $("audit-open").disabled = !visibleReleases.length;
   updateOfferButton();
-  if (splitView.matches && !visibleReleases.includes(selectedRelease)) {
+  if (splitView.matches && (!visibleReleases.includes(selectedRelease) || event?.target?.id === "sort")) {
     $("entries-view").scrollTop = 0;
     selectRelease(visibleReleases[0]);
+  } else if (splitView.matches && selectedRelease) {
+    if (shopChanged) selectRelease(selectedRelease);
+    if (["site", "site-state"].includes(event?.target?.id)) {
+      selectedRelease.choose(activeDetail);
+      $("detail-pane").scrollTop = 0;
+    }
+    const item = selectedRelease.article.getBoundingClientRect(), list = $("entries-view").getBoundingClientRect();
+    if (item.top < list.top || item.bottom > list.bottom) selectedRelease.article.scrollIntoView({ block: "nearest" });
+  } else if (!splitView.matches && (shopChanged || ["site", "site-state"].includes(event?.target?.id))) {
+    for (const item of releases) if (item.open) setExpanded(item, true);
   }
   updateExpand();
 }
@@ -780,6 +920,16 @@ function setFilter(group, filter) {
   refresh();
 }
 
+function updateShopChoices() {
+  const selected = $("shop").value;
+  $("shop").replaceChildren($("shop").options[0]);
+  const totals = new Map();
+  for (const item of releases) for (const name of item.shops) totals.set(name, (totals.get(name) || 0) + 1);
+  if (selected && !totals.has(selected)) totals.set(selected, 0);
+  selectValues("shop", [...totals.keys()], name => name + "（" + totals.get(name) + "）");
+  $("shop").value = selected;
+}
+
 function updateWorkOptions() {
   const select = $("work");
   select.replaceChildren(select.options[0]);
@@ -787,7 +937,7 @@ function updateWorkOptions() {
   selectValues("work", releases.filter(({entry}) => !company || entry.company === company).map(({entry}) => entry.work));
 }
 
-const rank = entry => priorityStates.findIndex(([, values]) => values.includes(entry.localState));
+const rank = entry => priorityStates.findIndex(([, values]) => values.includes(ownership(entry)));
 
 function createFilterButtons() {
   const specialTones = new Map();
@@ -829,7 +979,12 @@ function createFilterButtons() {
     panel.append(heading, options);
     $("filter-" + group.band).append(panel);
   }
-  $("all-filters").addEventListener("click", clearStateFilters);
+  $("all-filters").addEventListener("click", () => {
+    for (const id of ["priority", "site", "site-state"]) $(id).value = "";
+    activeDetail = 0;
+    selectedRelease?.choose?.(0);
+    clearStateFilters();
+  });
 }
 
 function countStates(items) {
@@ -840,14 +995,12 @@ function countStates(items) {
   return counts;
 }
 
-function updateFilterButtons(available, matchingFields) {
+function updateFilterButtons(matchingFields) {
   const focused = document.activeElement;
   const all = $("all-filters");
-  all.setAttribute("aria-pressed", String(filterGroups.every(group => !group.selected.size)));
+  all.setAttribute("aria-pressed", String(!["priority", "site", "site-state"].some(id => $(id).value) && filterGroups.every(group => !group.selected.size)));
   all.querySelector("strong").textContent = matchingFields.length;
   for (const group of filterGroups) {
-    group.panel.hidden = !group.selected.size && !group.filters.some(filter => available.has(filter));
-    if (group.panel.hidden) continue;
     // Count alternatives independently in single/any groups and intersections in all groups.
     const compatible = matchingFields.filter(info => filterGroups.every(other =>
       (other === group && group.mode !== "all") || matchesGroup(info, other)));
@@ -855,12 +1008,13 @@ function updateFilterButtons(available, matchingFields) {
     for (const [filter, button] of group.buttons) {
       const selected = group.selected.has(filter);
       const count = counts.get(filter) ?? 0;
-      button.hidden = !selected && !available.has(filter);
+      button.hidden = !selected && !count;
       button.disabled = !selected && count === 0;
       button.title = button.disabled ? "現在の条件では該当なし" : filterDescriptions[filter] ?? "";
       button.setAttribute("aria-pressed", String(selected));
       button.querySelector("strong").textContent = count;
     }
+    group.panel.hidden = [...group.buttons.values()].every(button => button.hidden);
   }
   for (const band of $("stats").querySelectorAll("[data-filter-band]")) {
     band.hidden = !band.querySelector(".filter-group:not([hidden])");
@@ -897,6 +1051,7 @@ function removeLegacyMarks() {
 }
 
 function init(data) {
+  pagePlan = data.sitePlan || {};
   rates = JSON.parse($("index-rates").textContent);
   sourceReviewDeferred = data.sourceReviewDeferred === true;
   combinedView = data.combined === true;
@@ -923,10 +1078,8 @@ function init(data) {
     } catch { /* Some browsers restrict storage on local pages. */ }
   }
   for (const { id, label } of data.statusFilters || []) specialLabels.set(id, label);
-  const sortedEntries = [...data.entries].sort((a, b) => rank(a) - rank(b) ||
-    (combinedView ? a.company.localeCompare(b.company, "ja") : 0) || a.title.localeCompare(b.title, "ja"));
   const rows = document.createDocumentFragment();
-  for (const entry of sortedEntries) {
+  for (const entry of data.entries) {
     const info = release(entry);
     releases.push(info);
     rows.append(info.article);
@@ -934,9 +1087,17 @@ function init(data) {
   $("entries").append(rows);
   $("company-filter").hidden = !combinedView;
   if (combinedView) selectValues("company", data.entries.map(entry => entry.company));
-  selectValues("priority", sortedEntries.map(priority));
+  selectValues("priority", priorityStates.map(([name]) => name));
+  updateShopChoices();
+  for (const [kind, label] of Object.entries(reviewLabels)) {
+    const options = element("optgroup");
+    options.label = label;
+    const names = new Set(releases.flatMap(r => r.groups.find(g => g.kind === kind).names));
+    for (const name of names) options.append(new Option(label + " / " + name, kind + "/" + name));
+    if (names.size) $("site").append(options);
+  }
   updateWorkOptions();
-  const categoryValues = data.entries.map(entry => entry.category).filter(value => value !== unclassifiedCategory);
+  const categoryValues = data.entries.map(entry => entry.category);
   selectValues("category", categoryValues, categoryLabel);
   createFilterButtons();
   window.addEventListener("storage", event => {
@@ -960,15 +1121,29 @@ function init(data) {
     refresh();
   });
   $("query").addEventListener("input", refresh);
-  $("work").addEventListener("change", refresh);
-  $("priority").addEventListener("change", refresh);
-  $("category").addEventListener("change", refresh);
+  document.addEventListener("keydown", event => {
+    if (event.key !== "/" || event.altKey || event.ctrlKey || event.metaKey ||
+        event.target.matches("input, select, textarea") || document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    $("query").focus();
+    $("query").select();
+  });
+  for (const id of ["work", "priority", "category", "shop", "sort", "site", "site-state"]) $(id).addEventListener("change", refresh);
+  $("filter-toggle").addEventListener("click", () => {
+    const expanded = $("filter-toggle").getAttribute("aria-expanded") !== "true";
+    $("filter-toggle").setAttribute("aria-expanded", String(expanded));
+  });
+  $("reset").addEventListener("click", () => $("clear").click());
   $("clear").addEventListener("click", () => {
-    for (const id of ["query", "company", "work", "priority", "category"]) $(id).value = "";
+    for (const id of ["query", "company", "work", "priority", "category", "shop", "site", "site-state"]) $(id).value = "";
+    activeDetail = 0;
     updateWorkOptions();
     clearStateFilters();
+    selectedRelease?.choose?.(0);
     $("query").focus();
   });
+  $("audit-open").addEventListener("click", openSiteReport);
+  $("audit-close").addEventListener("click", () => $("audit-dialog").close());
   setupOfferPanel();
   $("copy-visible").title = "絞り込み結果に含まれる入手可能な音源リンクをコピーします";
   $("copy-visible").addEventListener("click", () => copy(copiedLinks.join(" ")));

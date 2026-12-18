@@ -14,7 +14,11 @@ __AUDIO_INDEX_CSS__
 </head>
 <body>
 <header><div class="wrap">
-  <div><h1 id="heading">音声一覧</h1><p id="updated" class="meta"></p></div>
+  <div class="brand"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor"><circle cx="16" cy="16" r="14" stroke-width="2"/><circle cx="16" cy="16" r="4"/><path d="M5 16a11 11 0 0 1 11-11m0 22a11 11 0 0 0 11-11M8 16a8 8 0 0 1 8-8m0 16a8 8 0 0 0 8-8"/></svg><h1 id="heading">音声一覧</h1><p id="updated" class="meta"></p></div>
+  <div class="tools">
+    <button id="audit-open" type="button">調査状況の集計</button>
+    <button id="copy-visible" type="button">音源リンクを一括コピー</button>
+    <button id="refresh-visible" type="button" hidden>販売状況を更新</button>
   <label class="theme-field">
     <span>テーマ</span>
     <select class="field-select" id="theme">
@@ -23,30 +27,41 @@ __AUDIO_INDEX_CSS__
       <option value="dark">ダーク</option>
     </select>
   </label>
+  </div>
 </div></header>
 <main class="wrap">
   <div class="controls">
-    <label class="search">検索<input id="query" type="search" placeholder="作品名・商品名・品番・入手先など"></label>
-    <label id="company-filter" hidden>メーカー<select class="field-select" id="company"><option value="">すべてのメーカー</option></select></label>
-    <label>作品<select class="field-select" id="work"><option value="">すべての作品</option></select></label>
-    <label>優先度<select class="field-select" id="priority"><option value="">指定なし</option></select></label>
-    <label>分類<select class="field-select" id="category"><option value="">すべての分類</option></select></label>
-    <button id="copy-visible" type="button">音源リンクを一括コピー</button>
-    <button id="refresh-visible" type="button" hidden>販売状況を更新</button>
-    <button id="expand" type="button">詳細をすべて開く</button>
-  </div>
-  <div class="stats" id="stats" role="group" aria-label="状態で絞り込む" aria-describedby="filter-hint">
-    <div id="filter-actions" class="filter-row">
-      <button id="all-filters" type="button" data-filter="all">すべて<strong></strong></button>
-      <span id="filter-hint" class="meta filter-hint">各グループの条件を満たす商品を表示</span>
-    </div>
-    <div id="filter-acquisition" class="filter-row" data-filter-band></div>
-    <div id="filter-context" class="filter-row" data-filter-band></div>
-    <div id="filter-custom" class="filter-row" data-filter-band></div>
+    <label class="search"><input aria-label="検索" id="query" type="search" placeholder="作品名・品番・店舗などをスペースで絞り込み"></label>
+    <label id="company-filter" hidden><select aria-label="メーカー" class="field-select" id="company"><option value="">すべてのメーカー</option></select></label>
+    <label><select aria-label="作品" class="field-select" id="work"><option value="">すべての作品</option></select></label>
+    <label><select aria-label="分類" class="field-select" id="category"><option value="">すべての分類</option></select></label>
+    <label><select aria-label="販売中のショップ" class="field-select" id="shop"><option value="">販売中のショップ</option></select></label>
+    <button type="button" id="reset">条件をクリア</button>
   </div>
   <div class="workspace">
+    <button type="button" id="filter-toggle" aria-controls="stats" aria-expanded="false">絞り込み</button>
+    <aside class="stats" id="stats" aria-label="絞り込み">
+      <div id="filter-actions" class="filter-row">
+        <button id="all-filters" type="button" data-filter="all">すべての状態<strong></strong></button>
+        <select aria-label="優先度" class="field-select" id="priority"><option value="">すべての優先度</option></select>
+      </div>
+      <div id="filter-acquisition" class="filter-row" data-filter-band></div>
+      <div id="filter-review" class="filter-row">
+        <label>調査先<select class="field-select" id="site"><option value="">すべての調査先</option></select></label>
+        <select aria-label="調査結果" class="field-select" id="site-state">
+          <option value="">すべての結果</option><option value="open">未完了</option>
+          <option value="unchecked">未調査・記録なし</option><option value="blocked">確認不可</option>
+          <option value="verify">要確認</option><option value="done">調査済み</option>
+          <option value="none">該当なし</option>
+        </select>
+      </div>
+      <div id="filter-context" class="filter-row" data-filter-band></div>
+      <div id="filter-custom" class="filter-row" data-filter-band></div>
+    </aside>
     <section class="results" aria-label="一覧">
-      <output id="count" aria-live="polite"></output>
+      <div class="result-head"><output id="count" aria-live="polite"></output>
+        <select class="field-select" id="sort" aria-label="並び順"><option value="rank">優先度順</option><option value="new">発売日の新しい順</option><option value="old">発売日の古い順</option><option value="price">価格の安い順</option><option value="gaps">未完了の多い順</option></select>
+        <button id="expand" type="button">詳細をすべて開く</button></div>
       <div class="entries-view" id="entries-view">
         <div id="entries"></div>
         <div id="empty" hidden><p id="empty-message">条件に合う商品がありません。</p><button id="clear" type="button">絞り込みを解除</button></div>
@@ -56,6 +71,17 @@ __AUDIO_INDEX_CSS__
   </div>
 </main>
 <div id="toast" role="status" hidden></div>
+<dialog id="audit-dialog" aria-labelledby="audit-title">
+  <div class="offer-header"><h2 id="audit-title">調査状況の集計</h2><button type="button" id="audit-close">閉じる</button></div>
+  <div class="audit-wrap">
+    <p class="note" id="audit-info"></p>
+    <div class="audit-scroll"><table>
+      <thead><tr><th scope="col">調査先</th><th scope="col">対象</th><th scope="col">調査済み</th><th scope="col">要確認</th><th scope="col">確認不可</th><th scope="col">未調査・記録なし</th></tr></thead>
+      <tbody id="audit-rows"></tbody>
+    </table></div>
+    <div id="audit-selection" hidden><h3 tabindex="-1"></h3><div id="audit-products"></div></div>
+  </div>
+</dialog>
 <dialog id="manual" aria-labelledby="manual-label"><form method="dialog">
   <label id="manual-label" for="manual-text">以下の内容をコピーしてください</label>
   <textarea id="manual-text" readonly></textarea><button>閉じる</button>
@@ -110,6 +136,10 @@ __AUDIO_INDEX_CSS__
 <script id="index-rates" type="application/json">__AUDIO_INDEX_RATES__</script>
 <script id="index-captions" type="application/json">__AUDIO_INDEX_CAPTIONS__</script>
 <script id="index-refresh" type="application/json">__AUDIO_INDEX_REFRESH__</script>
+<script id="review-sites" type="application/json">__REVIEW_SITES__</script>
+<script>
+__REVIEW_JS__
+</script>
 <script>
 __AUDIO_INDEX_JS__
 </script>

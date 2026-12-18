@@ -5,7 +5,7 @@ description: 緋月ScarletMoon（绯月、KF）にログインするときに使
 
 # 緋月のログイン
 
-Galgame ディレクトリから実行する。
+GalgameTools ディレクトリから実行する。
 
 ```powershell
 uv run --no-project --with playwright python skills/login/site_login.py check kf

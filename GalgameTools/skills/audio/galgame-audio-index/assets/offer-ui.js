@@ -14,7 +14,7 @@ let offerResult = null;
 let offerPollTimer;
 
 function marketFor(url) {
-  return marketsByHost[new URL(url).hostname];
+  try { return marketsByHost[new URL(url).hostname]; } catch { return undefined; }
 }
 
 function refreshable(info, url) {
@@ -76,6 +76,7 @@ function setupOfferMarkets() {
     counts.set(market, (counts.get(market) || 0) + 1);
   }
   for (const [market, amount] of counts) select.add(new Option(market + "（" + amount + "件）", market));
+  if (choice === "visible" && counts.has($("shop").value)) select.value = $("shop").value;
   select.disabled = counts.size < 2;
   updateOfferSelection();
 }
@@ -159,8 +160,7 @@ function applyOfferUpdates(updates) {
     const offers = updates[info.entry.id];
     if (!offers) continue;
     info.entry.offers = offers;
-    info.search = searchText(JSON.stringify(info.entry));
-    info.purchasePrice = lowestPurchasePrice(info.entry);
+    Object.assign(info, releaseData(info.entry));
     const destination = info.body?.parentElement;
     const expanded = destination?.querySelectorAll("details.other-results[open]") || [];
     const openDetails = new Set(Array.from(expanded, node => node.parentElement.querySelector("h2")?.textContent));
@@ -175,6 +175,7 @@ function applyOfferUpdates(updates) {
     }
     updateReleaseBadges(info);
   }
+  updateShopChoices();
   refresh();
 }
 
@@ -342,4 +343,3 @@ function setupOfferPanel() {
     }
   } catch {}
 }
-

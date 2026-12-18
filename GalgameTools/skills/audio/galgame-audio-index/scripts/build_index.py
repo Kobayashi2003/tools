@@ -14,9 +14,9 @@ from offer_links import offer_targets
 TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "audio-index.html"
 EXCHANGE_RATES = TEMPLATE.with_name("exchange-rates.json")
 CATEGORIES = TEMPLATE.with_name("categories.json")
-PROVIDERS = {"AList", "绯月", "KHInsider", "PikPak"}
 SOURCE_STATES = {"valid", "verify", "blocked", "expired", "lead", "not_found", "unchecked"}
-OFFER_STATES = {"available", "verify", "sold", "out_of_stock", "removed", "buyback", "lead", "not_found", "unchecked", "not_applicable"}
+REVIEW_SITES = json.loads((TEMPLATE.parents[2] / "review-sites.json").read_text(encoding="utf-8"))
+OFFER_STATES = {"blocked", "available", "verify", "sold", "out_of_stock", "removed", "buyback", "lead", "not_found", "unchecked", "not_applicable"}
 
 
 def expect(condition, message):
@@ -39,12 +39,10 @@ def is_amount(value):
     return type(value) in (int, float) and isfinite(value) and value >= 0
 
 
-def verify_channels(entry, key, channels, states):
+def verify_channels(entry, key, states):
     supplied = entry.get(key, {})
     expect(isinstance(supplied, dict), f"{key}: expected an object")
-    expect(all(name.strip() for name in supplied), f"{key}: empty channel name")
-    if channels is not None:
-        expect(supplied.keys() <= channels, f"{key}: unknown channel")
+    expect(all(name and name == name.strip() for name in supplied), f"{key}: invalid channel name")
     for channel, records in supplied.items():
         expect(isinstance(records, list), f"{channel}: expected an array")
         for record in records:
@@ -55,6 +53,8 @@ def verify_channels(entry, key, channels, states):
                 expect(record.get("note"), f"{channel}: evidence required")
             if status in {"valid", "available"}:
                 expect(record.get("url"), f"{channel}: source or listing URL required")
+            if status == "found":
+                expect(record.get("url"), f"{channel}: evidence URL required")
             if status == "verify":
                 expect(record.get("url") or record.get("postUrl"), f"{channel}: verification candidate URL required")
             if status == "available":
@@ -71,11 +71,22 @@ def verify_channels(entry, key, channels, states):
                     expect(field not in record or isinstance(record[field], str), f"{channel}: {field} must be a string")
             for field in ("url", "postUrl"):
                 verify_url(record.get(field), channel)
-            for field in ("extractionCode", "archivePassword"):
+            if "kfb" in record:
+                expect(type(record["kfb"]) is int and record["kfb"] >= 0, f"{channel}: invalid KFB amount")
+            for field in ("query", "fileName", "size", "verifiedThrough", "extractionCode", "archivePassword"):
                 expect(field not in record or isinstance(record[field], str), f"{channel}: {field} must be a string")
 
 
+def verify_plan(item):
+    plan = item.get("sitePlan", {})
+    expect(isinstance(plan, dict) and plan.keys() <= REVIEW_SITES.keys(), "sitePlan: unknown group")
+    for kind, names in plan.items():
+        expect(isinstance(names, list) and all(isinstance(n, str) and n.strip() == n and n for n in names)
+               and len(names) == len(set(names)), f"sitePlan.{kind}: expected unique site names")
+
+
 def validate(data, folder):
+    verify_plan(data)
     expect(isinstance(data.get("company"), str) and data["company"].strip(), "company is required")
     verify_date(data.get("checkedAt"), "checkedAt")
     combined = data.get("combined", False)
@@ -129,9 +140,19 @@ def validate(data, folder):
                 expect(isinstance(channels, list) and all(isinstance(name, str) and name.strip() == name and name
                                                          for name in channels) and len(set(channels)) == len(channels),
                        f"{product_id}: offerReviewScope requires unique channel names")
-        verify_channels(entry, "sources", PROVIDERS, SOURCE_STATES)
-        verify_channels(entry, "offers", None, OFFER_STATES)
-        verify_channels(entry, "digitalOffers", None, OFFER_STATES)
+        verify_plan(entry)
+        for field in ("edition", "medium", "bonusStore", "contents"):
+            expect(field not in entry or isinstance(entry[field], str), f"{product_id}: {field} must be text")
+        parts = entry.get("artChecks", {})
+        expect(isinstance(parts, dict) and parts.keys() <= {"Cover", "Disc", "Back", "Obi", "BK"} and
+               all(isinstance(v, str) and v.strip() for v in parts.values()), f"{product_id}: invalid artChecks")
+        checks = entry.get("siteChecks", {})
+        expect(isinstance(checks, dict) and checks.keys() <= {"release", "artwork"}, "invalid siteChecks")
+        for kind in ("release", "artwork"):
+            verify_channels(checks, kind, {"found", "not_found", "verify", "blocked", "unchecked"})
+        verify_channels(entry, "sources", SOURCE_STATES)
+        verify_channels(entry, "offers", OFFER_STATES)
+        verify_channels(entry, "digitalOffers", OFFER_STATES)
         for reference in entry.get("references", []):
             verify_url(reference["url"], product_id)
         owned = entry.get("ownedAudio", [])
@@ -183,6 +204,7 @@ def refresh_key(folder):
 def render_template(data, rates, refresh):
     template = TEMPLATE.read_text(encoding="utf-8-sig")
     replacements = {
+        "__REVIEW_SITES__": script_json(REVIEW_SITES),
         "__AUDIO_INDEX_DATA__": script_json({key: value for key, value in data.items() if key != "resolvedEntries"}),
         "__AUDIO_INDEX_RATES__": script_json(rates),
         "__AUDIO_INDEX_CAPTIONS__": script_json(
@@ -192,6 +214,7 @@ def render_template(data, rates, refresh):
     for marker, filename in {
         "__AUDIO_INDEX_CSS__": "audio-index.css",
         "__AUDIO_INDEX_THEME_JS__": "index-theme.js",
+        "__REVIEW_JS__": "review.js",
         "__AUDIO_INDEX_JS__": "audio-index.js",
         "__OFFER_UI_JS__": "offer-ui.js",
     }.items():
