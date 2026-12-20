@@ -6,7 +6,7 @@ Organize visual novels by release, verify local files and track missing audio ac
 
 ## Skill dependencies
 
-The four modules contain **18 skills**. The diagram groups related tasks to show how a request moves through the system. Dashed arrows indicate optional site access.
+The **19 skills** are grouped into five modules. Three organizers coordinate seven archive skills, five audio skills and three site logins. [Backup](#standalone-backup) is independent. The diagram groups related tasks to show how a request moves through the system. Dashed arrows indicate optional site access.
 
 ```mermaid
 flowchart TB
@@ -14,6 +14,8 @@ flowchart TB
         C["Company"] -->|Each work| R["Regular collection"]
         N["Nukige collection"]
     end
+    U["Collection request"] --> O
+    U --> V["05 · Standalone backup<br/>Plan · verify · restore"]
     R --> Shared["Common tasks"]
     N --> Shared
     R --> Extra["Regular collection only"]
@@ -29,7 +31,7 @@ flowchart TB
     classDef service fill:#e1f3ef,stroke:#4f9989,color:#15483d
     classDef auth fill:#f4ecfa,stroke:#a68abb,color:#483056
     class C,R,N task
-    class A,B,D service
+    class A,B,D,V service
     class F,K,P auth
 ```
 
@@ -71,13 +73,20 @@ For one operation, open the relevant skill below. The last column lists the skil
 | --- | --- |
 | [login-kf](login/login-kf/SKILL.md) | The KF forum shows an authenticated account. |
 | [login-pikpak](login/login-pikpak/SKILL.md) | Web Drive returns a valid file list. |
-| [login-2dfan](login/login-2dfan/SKILL.md) | The 2DFan account menu offers sign-out. |
+| [login-2dfan](login/login-2dfan/SKILL.md) | 2DFan shows sign-out or account settings with no sign-in link. |
+
+## Standalone backup
+
+[galgame-collection-backup](backup/galgame-collection-backup/SKILL.md) runs directly on local collections. It has no organizer dependencies. See its guide for CLI usage, RAR requirements, and restore tests.
 
 ## Shared rules
 
 | Reference | Use it for |
 | --- | --- |
 | [AGENTS.md](AGENTS.md) · [Collection layout](_shared/collection-layout.md) | Scope, destination parameters, naming and protected paths |
+| [Site access](_shared/site-access.md) · [Investigation progress](_shared/investigation-progress.md) | Check filters, record incomplete pages and resume work without repeating completed actions |
+| [Audio searches](audio/references/search-guidelines.md) · [Edition comparison](audio/galgame-audio-release-review/references/edition-comparison.md) | Discover products independently of existing markers and establish which recordings match |
+| [Patch scope](archive/galgame-patch-archive/references/classification.md) · [Package naming](archive/galgame-patch-archive/references/naming.md) | Decide what to collect and how to keep independent packages |
 | [Organization report](_shared/organization-report.md) | Per-work collection and audio checklists, site coverage and outstanding items |
 | [Audio sites](audio/review-sites.json) · [Index schema](audio/galgame-audio-index/references/index-data.md#調査先と表示) | Required sites by phase and evidence for each result |
 | [KF resources](_shared/kf-resources.md) | Post access, KFB accounting and share verification |
@@ -87,11 +96,14 @@ For one operation, open the relevant skill below. The last column lists the skil
 
 ## Script entry points
 
-Use Python 3.10+ for the offline builder. Browser tools use uv, Playwright and installed Chrome. Login storage requires Windows.
+Use Python 3.10+ for the offline builder and audits. Backup requires Windows, Python 3.12+ and RAR 5+. Browser tools use uv, Playwright and installed Chrome. Login storage requires Windows.
 
 | Operation | Entry point | Instructions |
 | --- | --- | --- |
 | Search titles and read the Magnet links for matching IDs | [ggbases.py](archive/galgame-release-search/scripts/ggbases.py) | [Candidate search](archive/galgame-release-search/SKILL.md#検索ツール) |
+| Inspect local files and markers | [audit_collection.py](audio/galgame-audio-organizer/scripts/audit_collection.py) | [Read-only checks](audio/references/audits.md) |
+| Compare the index with HTML, files and site evidence | [audit_index.py](audio/galgame-audio-index/scripts/audit_index.py) | [Read-only checks](audio/references/audits.md) |
+| Back up a collection | [backup.py](backup/galgame-collection-backup/scripts/backup.py) | [Backup commands](backup/galgame-collection-backup/references/commands.md) |
 | Generate an offline audio index | [build_index.py](audio/galgame-audio-index/scripts/build_index.py) | [Audio index layout](audio/galgame-audio-index/references/audio-index-layout.md) · [Index data and regeneration](audio/galgame-audio-index/references/index-data.md) |
 | Refresh the status of saved listings | [refresh_offers.py](audio/galgame-audio-index/scripts/refresh_offers.py) | [Listing refresh](audio/galgame-audio-index/references/offer-refresh.md) |
 | Verify or refresh a site session | [site_login.py](login/site_login.py) | [Site-login reference](login/site-logins.md) |
@@ -102,11 +114,14 @@ The [login implementation reference](login/site-logins.md#実装の構成) maps 
 
 ## Verification
 
-Run from `skills/`.
+Run from `skills/`. For the backup round trip, make `Rar.exe` available on PATH or set `$env:RAR_EXE` for this terminal.
 
 ```powershell
-uv run --no-project --with playwright python -m unittest discover -s audio/galgame-audio-index/tests
-uv run --no-project --with playwright python -m unittest discover -s archive/galgame-release-search/tests
+python -B -m unittest discover -s audio/galgame-audio-organizer/tests
+python -B -m unittest discover -s backup/galgame-collection-backup/tests
+uv run --no-project --with playwright python -B -m unittest discover -s audio/galgame-audio-index/tests
+uv run --no-project --with playwright python -B -m unittest discover -s archive/galgame-release-search/tests
+uv run --no-project --with playwright python -B -m unittest discover -s login/tests
 ```
 
-Browser tests use installed Chrome with local fixtures and an isolated profile. The tests cover search pagination, blocked pages, link validation, index controls and the local refresh service. They do not use collection or account data.
+The file tests use temporary collections. [Collection file rules](_shared/collection_files.py) are shared by the inventory audit and backup. Browser tests use installed Chrome with local fixtures and an isolated profile. The tests cover search pagination, blocked pages, link validation, index controls, the local refresh service and session isolation with synthetic data. They do not use collection or account data.

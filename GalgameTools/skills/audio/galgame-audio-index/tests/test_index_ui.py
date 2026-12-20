@@ -135,3 +135,43 @@ class OfflineIndex(unittest.TestCase):
         self.assertEqual(self.page.evaluate("""reviewGroups({sitePlan:{release:[], artwork:[], sources:[],
           offers:['Yahoo!']}, offers:{'Yahoo!':[{status:'not_found',checkedAt:'2026-12-17',note:'検索'}]}})
           .flatMap(g => g.sites.map(s => s.state))"""), ["unchecked", "unchecked"])
+
+    def test_site_coverage_agrees_with_command_line(self):
+        from audit_index import coverage
+
+        data = example()
+        entry = data["entries"][0]
+        entry["offers"]["煤炉"] = [dict(HIT, remaining="2ページ目")]
+        entry["sitePlan"] = dict(offers=["Yahoo!", "煤炉", "駿河屋", "Mercari"])
+        entry["offers"]["Yahoo!"] = [dict(HIT, url="https://auctions.yahoo.co.jp/jp/auction/x123")]
+        second = data["entries"][1]
+        second["sources"]["AList"] = [dict(status="unchecked", remaining="初回調査")]
+        second["offers"] = {"Yahoo!": [HIT]}  # An unrelated URL cannot close a Mercari check.
+        self.assertEqual(dict(coverage(data, second))["sources/AList"], "unchecked")
+        self.assertEqual(dict(coverage(data, second))["offers/メルカリ"], "unchecked")
+        for product in data["entries"]:
+            browser = self.page.evaluate("""entry => Object.fromEntries(
+                reviewGroups(entry).flatMap(g => g.sites.map(s => [s.key, s.state])))""", product)
+            self.assertEqual(browser, dict(coverage(data, product)))
+        self.assertEqual(dict(coverage(data, entry))["offers/メルカリ"], "verify")
+
+    def test_alternate_edition_match(self):
+        body = self.page.evaluate("""() => ownedAudioSection({
+            localState: "alternate", audioMatch: "partial",
+            ownedAudio: [{title: "別版", contents: "Disc 2", artNote: "盤面未確認"}]
+        }).textContent""")
+        for value in ("一部一致", "別版", "Disc 2", "盤面未確認"):
+            self.assertIn(value, body)
+
+    def test_old_refresh_without_timestamp(self):
+        entry = example()["entries"][0]
+        entry["offers"] = {"煤炉": [dict(HIT, refreshCheck={"confirmed": False})]}
+        self.page.evaluate("offers => applyOfferUpdates({abc: offers})", entry["offers"])
+        self.assertTrue(self.page.locator(".status-stale").first.is_visible())
+        self.assertNotIn("undefined", self.page.locator(".status-stale").first.inner_text())
+
+    def test_japanese_notes_stay_visible(self):
+        self.assertEqual(self.page.evaluate('researchNote("特典を付与。価格は据え置き。").textContent'),
+                         "特典を付与。価格は据え置き。")
+        self.assertEqual(self.page.evaluate('researchNote("没有找到同版图片").querySelector("blockquote").textContent'),
+                         "没有找到同版图片")

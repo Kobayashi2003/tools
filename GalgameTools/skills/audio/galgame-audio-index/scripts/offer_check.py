@@ -5,7 +5,7 @@ import re
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from unicodedata import normalize
 from urllib.parse import urljoin
 
@@ -263,7 +263,7 @@ def browser_checks():
 
 def apply_check(row: dict, result: Check) -> dict:
     current = dict(row)
-    now = datetime.now(timezone(timedelta(hours=8)))
+    now = datetime.now().astimezone()
     current["refreshCheck"] = {
         "attemptedAt": now.isoformat(timespec="minutes"),
         "confirmed": bool(result.status),
@@ -288,4 +288,3 @@ def apply_check(row: dict, result: Check) -> dict:
             current["historicalPrice"] = current.pop("price")
             current.pop("priceForTarget", None)
     return current
-

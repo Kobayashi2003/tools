@@ -7,12 +7,14 @@
 
 ## Investigation and reporting
 
-Apply the [site coverage and reporting rules](_shared/organization-report.md) to each requested phase, including standalone research. Use the two checklists for collection jobs and the relevant results for a standalone request. Keep private reports, share links, passwords and generated pages outside the repository. Only the login tools may store site sessions in their ignored local folders.
+Follow [site access](_shared/site-access.md) before online searches, including age confirmation, adult filters and sold-out listings. Track [progress and resumption](_shared/investigation-progress.md) across works and sites.
+
+Use the [reporting rules](_shared/organization-report.md) for collection jobs and standalone research. Login checks, backup operations and tool maintenance use their own results. Keep private reports, share links, passwords and generated pages outside the repository. Only the login tools may store site sessions in their ignored local folders. Keep credentials and site sessions out of progress records.
 
 ## Targets and working area
 
 - Use the supplied destination first, then an existing folder for the verified release. Resolve remaining paths against the selected collection. Use the [I-drive layout](_shared/collection-layout.md#iドライブの通常整理) for regular organization and the [dedicated organizer](organizer/galgame-nukige-organizer/SKILL.md#作品と保存先) for `抜きゲー`.
-- Use Everything to locate files by name, catalog number, path, or size. Scope searches to the requested works and drives. Its default HTTP endpoint is `127.0.0.1:8081`. Check known paths directly when the index is stale.
+- Check supplied paths directly. For wider lookups, use the configured Everything endpoint for the target storage (local default `127.0.0.1:8081`). Limit queries to the requested works and drives. An unavailable or stale index does not establish that files are missing.
 - Keep active gameplay saves and the [protected save paths](_shared/collection-layout.md#ルートと作業領域) outside the operation. Use the designated working area for research notes, logs, and temporary extractions. The default folder name is `workingArea.directoryName` in the same path table.
 
 ## Destination parameters
@@ -32,4 +34,4 @@ Apply these rules to each item in `destinations`. An explicit path or `deferred`
 
 ## Distribution-group images
 
-- Delete loose or extracted image files in the current organization scope whose filename stem equals `All For One And One For All`, ignoring case and regardless of image extension. Keep original archives intact and skip these images during placement.
+- When organizing incoming files, remove loose or extracted images whose filename stem equals `All For One And One For All`, ignoring case and image extension. Keep original archives intact. Audits, backups and research leave source files unchanged.

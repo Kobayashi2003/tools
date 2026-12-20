@@ -73,7 +73,8 @@ def scoped_cookies(site, state):
     result = [
         {key: item[key] for key in COOKIE_KEYS if key in item}
         for item in cookies
-        if isinstance(item, dict) and site.owns_host((item.get("domain") or "").lower().lstrip("."))
+        if isinstance(item, dict) and isinstance(item.get("domain"), str)
+        and site.owns_host(item["domain"].lower().lstrip("."))
     ]
     if not result:
         raise SessionError(f"{site.key}: no cookies for this site.")

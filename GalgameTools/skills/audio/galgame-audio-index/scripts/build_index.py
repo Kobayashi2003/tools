@@ -9,6 +9,7 @@ import secrets
 import tempfile
 from urllib.parse import urlsplit
 
+from index_layout import DEFAULT_PORT, combined_index_scope, output_filename, relative_path
 from offer_links import offer_targets
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "audio-index.html"
@@ -31,6 +32,7 @@ def verify_date(value, label):
 
 def verify_url(url, label):
     if url:
+        expect(isinstance(url, str), f"{label}: expected URL text")
         parts = urlsplit(url)
         expect(parts.scheme in {"https", "http"} and parts.hostname, f"{label}: invalid web URL")
 
@@ -46,11 +48,24 @@ def verify_channels(entry, key, states):
     for channel, records in supplied.items():
         expect(isinstance(records, list), f"{channel}: expected an array")
         for record in records:
+            expect(isinstance(record, dict), f"{channel}: expected a record")
             status = record.get("status")
+            if "refreshCheck" in record:
+                check = record["refreshCheck"]
+                expect(isinstance(check, dict) and isinstance(check.get("confirmed"), bool),
+                       f"{channel}: refreshCheck requires a confirmed boolean")
+                for field in ("attemptedAt", "note"):
+                    expect(field not in check or isinstance(check[field], str),
+                           f"{channel}: refreshCheck.{field} must be text")
+            if "remaining" in record:
+                expect(isinstance(record["remaining"], str) and record["remaining"].strip(),
+                       f"{channel}: remaining must describe the outstanding work")
             expect(status in states, f"{channel}: invalid status")
+            if "note" in record:
+                expect(isinstance(record["note"], str), f"{channel}: note must be text")
             if status not in {"unchecked", "not_applicable"}:
                 verify_date(record.get("checkedAt"), channel)
-                expect(record.get("note"), f"{channel}: evidence required")
+                expect(record.get("note", "").strip(), f"{channel}: evidence required")
             if status in {"valid", "available"}:
                 expect(record.get("url"), f"{channel}: source or listing URL required")
             if status == "found":
@@ -85,7 +100,7 @@ def verify_plan(item):
                and len(names) == len(set(names)), f"sitePlan.{kind}: expected unique site names")
 
 
-def validate(data, folder):
+def validate(data, folder, *, missing_images=None):
     verify_plan(data)
     expect(isinstance(data.get("company"), str) and data["company"].strip(), "company is required")
     verify_date(data.get("checkedAt"), "checkedAt")
@@ -96,6 +111,9 @@ def validate(data, folder):
         expect(isinstance(title, str) and title.strip() == title and title.strip(". ") and
                not re.search(r'[<>:"/\\|?*\x00-\x1f]', title), "title must be a safe file name")
         expect(not re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", title), "reserved title")
+    expect(isinstance(data.get("refreshEnabled", False), bool), "refreshEnabled must be true or false")
+    port = data.get("refreshPort", DEFAULT_PORT)
+    expect(type(port) is int and 1 <= port <= 65535, "refreshPort must be a valid port number")
     if data.get("refreshEnabled"):
         expect(combined and combined_index_scope(data.get("title")),
                "refreshEnabled is only supported for 完全整理 and 部分整理 combined indexes")
@@ -110,6 +128,9 @@ def validate(data, folder):
                f"Invalid product id: {product_id}")
         expect(product_id not in seen, f"Duplicate product id in entries or resolvedEntries: {product_id}")
         seen.add(product_id)
+        if "audioMatch" in entry:
+            expect(entry["audioMatch"] in {"full", "partial", "different", "unknown"},
+                   f"{product_id}: invalid audioMatch")
     filters = data.get("statusFilters", [])
     expect(isinstance(filters, list), "statusFilters must be an array")
     filter_ids = set()
@@ -168,8 +189,12 @@ def validate(data, folder):
             rel = PureWindowsPath(art["path"])
             expect(not rel.anchor and ".." not in rel.parts and ":" not in art["path"], f"{product_id}: use a relative image path")
             image = folder.joinpath(*rel.parts)
-            expect(image.is_file() and image.resolve().is_relative_to(folder), f"{product_id}: image missing or outside target: {image}")
-            expect(art.get("kind") in {"Cover", "Disc", "Back", "BK"} and art.get("label"), f"{product_id}: incomplete image entry")
+            expect(image.resolve().is_relative_to(folder), f"{product_id}: image outside target: {image}")
+            if not image.is_file() or not image.stat().st_size:
+                if missing_images is None:
+                    raise ValueError(f"{product_id}: image missing or empty: {image}")
+                missing_images.append((product_id, image))
+            expect(art.get("kind") in {"Cover", "Disc", "Back", "BK", "Obi"} and art.get("label"), f"{product_id}: incomplete image entry")
             verify_url(art.get("sourceUrl"), product_id)
             expect(art.get("sourceUrl") or art.get("origin") == "local", f"{product_id}: image source required")
 
@@ -184,13 +209,14 @@ def normalize_categories(data):
         name = entry.get("category")
         if isinstance(name, str):
             expect(name in aliases or not re.search(r"[\u3040-\u30ffA-Za-z]", name),
-                   f"{entry.get('id')}: 请先为分类 {name!r} 添加中文名称")
-            entry["category"] = aliases.get(name, name)
+                   f"{entry.get('id')}: 未登録の分類 {name!r} を categories.json に追加してください")
+            entry["category"] = aliases.get(name, "分类待确认")
 
 
 def refresh_key(folder):
-    path = folder / "音声索引資料" / ".offer-refresh-key"
-    path.parent.mkdir(exist_ok=True)
+    path = folder / relative_path("assetsRoot") / ".offer-refresh-key"
+    expect(path.resolve().is_relative_to(folder.resolve()), "Refresh key outside index directory")
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with path.open("x", encoding="ascii") as file:
             file.write(secrets.token_urlsafe(32))
@@ -225,19 +251,10 @@ def render_template(data, rates, refresh):
     return tokens.sub(lambda match: replacements[match[0]], template)
 
 
-def combined_index_scope(title):
-    for scope in ("部分整理", "完全整理"):
-        if title in (f"{scope} 缺失音声索引", f"未所持の音声一覧（{scope}）"):
-            return scope
-    return None
-
-
-def output_filename(data):
-    if not data.get("combined"):
-        return "音声索引.html"
-    title = data["title"]
-    scope = combined_index_scope(title)
-    return (f"未所持の音声一覧（{scope}）" if scope else title) + ".html"
+def refresh_config(data, key):
+    targets = {entry["id"]: list(offer_targets(entry)) for entry in data["entries"]}
+    return {"targets": {item: urls for item, urls in targets.items() if urls},
+            "port": data.get("refreshPort", DEFAULT_PORT), "key": key}
 
 
 def build(input_path, destination):
@@ -251,10 +268,7 @@ def build(input_path, destination):
     verify_url(rates["sourceUrl"], "Exchange rate source")
     expect(all(re.fullmatch(r"[A-Z]{3}", currency) and is_amount(rate) and rate > 0
                for currency, rate in rates["cnyPerUnit"].items()), "Exchange rates must be positive CNY amounts")
-    targets = {entry["id"]: list(offer_targets(entry)) for entry in data["entries"]}
-    refresh = {}
-    if data.get("refreshEnabled"):
-        refresh = {"targets": {id: urls for id, urls in targets.items() if urls}, "key": refresh_key(folder)}
+    refresh = refresh_config(data, refresh_key(folder)) if data.get("refreshEnabled") else {}
     page = render_template(data, rates, refresh)
     output = folder / output_filename(data)
     temporary = None

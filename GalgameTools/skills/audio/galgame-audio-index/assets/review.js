@@ -7,7 +7,10 @@ const reviewStates = { done: "調査済み", none: "該当なし", verify: "要�
 let pagePlan = {};
 
 function siteName(name, row) {
-  if (name === "Yahoo!" && row?.url) return marketFor(row.url) || name;
+  if (name === "Yahoo!" && row?.url) {
+    const market = marketFor(row.url);
+    return market?.startsWith("Yahoo!") ? market : name;
+  }
   return displayMarket(name);
 }
 
@@ -17,8 +20,8 @@ function hasStock(row) {
 
 function reviewState(rows) {
   if (rows.some(r => r.status === "blocked" || r.refreshCheck?.confirmed === false)) return "blocked";
-  if (rows.some(r => r.status === "verify")) return "verify";
-  if (!rows.length || rows.some(r => !r.checkedAt || !r.note || r.status === "unchecked")) return "unchecked";
+  if (rows.some(r => r.status === "verify" || (r.status !== "unchecked" && r.remaining?.trim()))) return "verify";
+  if (!rows.length || rows.some(r => !r.checkedAt || !r.note?.trim() || r.status === "unchecked")) return "unchecked";
   return rows.every(r => r.status === "not_found") ? "none" : "done";
 }
 
@@ -59,7 +62,7 @@ function inSiteScope(info, site, state) {
 
 function reviewSummary(info) {
   const panel = element("div", "", "coverage");
-  panel.append(element("p", "個別の調査記録に基づく集計です。記録のない調査先は完了数に含めません。", "note"));
+  panel.append(element("p", "商品ごとの調査記録です。未確認のページや候補が残る場合は完了数に含めません。", "note"));
   for (const group of info.groups) {
     const line = element("div", "", "coverage-row");
     line.append(element("strong", group.label));
@@ -82,7 +85,10 @@ function reviewSummary(info) {
         record.append(element("strong", [status, row.checkedAt].filter(Boolean).join("　")));
         if (row.url) record.append(" ", webLink(row.url, "確認先"));
         if (row.postUrl) record.append(" ", webLink(row.postUrl, "投稿"));
-        for (const text of [row.query, row.note, row.refreshCheck?.note]) if (text) record.append(element("p", text));
+        if (row.query) record.append(element("p", row.query, "note"));
+        if (row.note) record.append(researchNote(row.note));
+        if (row.remaining) record.append(element("p", "残りの確認事項　" + row.remaining, "note"));
+        if (row.refreshCheck?.note) record.append(researchNote(row.refreshCheck.note));
         cell.append(record);
       }
       if (!s.rows.length) cell.append(element("p", "この調査先の個別記録はありません。", "note"));
@@ -92,7 +98,8 @@ function reviewSummary(info) {
       for (const [name, rows] of Object.entries(group.records)) {
         if (group.names.includes(name)) continue;
         for (const row of rows) {
-          const old = element("p", [name, "対象外の記録", row.checkedAt, row.note].filter(Boolean).join("　"), "note");
+          const old = element("div", [displayMarket(name), "対象外の記録", row.checkedAt].filter(Boolean).join("　"), "note");
+          if (row.note) old.append(researchNote(row.note));
           if (row.url) old.append(" ", webLink(row.url, "確認先"));
           details.append(old);
         }

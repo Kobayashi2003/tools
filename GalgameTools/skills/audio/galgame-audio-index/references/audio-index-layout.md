@@ -37,7 +37,7 @@
 | 索引資料 | `audioIndex.assetsRoot` | `音声索引資料` | 各索引の親フォルダ | 索引資料の親フォルダ |
 | 索引画像の共通フォルダ | `audioIndex.imagesRoot` | `音声索引資料/图片` | 各索引の親フォルダ | 索引画像の親フォルダ |
 
-`{scope}` は `完全整理` または `部分整理`。
+`{scope}` は `完全整理` または `部分整理`。[配置の読み取り](../scripts/index_layout.py) はこの表の `publisherHtml`、`combinedHtml`、`combinedJson`、`assetsRoot` を参照する。HTML名はファイル名だけを指定する。
 
 ## 索引の画像フォルダ
 

@@ -146,6 +146,33 @@ class RefreshReport(unittest.TestCase):
         self.assertEqual(stored["status"], "available")
         self.assertTrue(stored["refreshCheck"]["accessLimited"])
 
+    def test_override_updates_only_the_explicit_source(self):
+        self.prepare({"status": "unchecked", "url": AUCTION})
+        original = self.source.read_bytes()
+        custom = self.folder / "catalog.json"
+        custom.write_bytes(original)
+        with RefreshServer(self.folder, 0, [custom]) as server:
+            source, targets = server.select({"index": self.title, "ids": ["fixture"], "urls": [AUCTION],
+                                             "source": str(self.source)})
+            self.assertEqual(source, custom)
+            server.merge(source, targets, {AUCTION: Check("Fixture", "sold")})
+            self.assertEqual(self.source.read_bytes(), original)
+            self.assertEqual(json.loads(custom.read_bytes())["entries"][0]["offers"]["Yahoo!"][0]["status"], "sold")
+        with self.assertRaisesRegex(ValueError, "Duplicate index source"):
+            RefreshServer(self.folder, 0, [self.source, custom])
+
+    def test_wrong_scope_never_updated(self):
+        source, targets = self.prepare({"status": "unchecked", "url": AUCTION})
+        data = json.loads(source.read_bytes())
+        data["title"] = "未所持の音声一覧（部分整理）"
+        source.write_text(json.dumps(data), "utf-8")
+        before = source.read_bytes()
+        with self.assertRaises(ValueError):
+            self.select()
+        with self.assertRaises(ValueError):
+            self.server.merge(source, targets, {AUCTION: Check("Fixture", "sold")})
+        self.assertEqual(source.read_bytes(), before)
+
     def test_result_for_removed_entry_is_counted_as_skipped(self):
         source, targets = self.prepare({"status": "unchecked", "url": AUCTION})
         data = json.loads(source.read_bytes())

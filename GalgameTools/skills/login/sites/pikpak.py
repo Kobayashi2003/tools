@@ -19,7 +19,7 @@ def owns_host(host):
 def pikpak_files(response):
     url = urlsplit(response.url)
     return (
-        response.status == 200 and owns_host(url.hostname or "")
+        response.status == 200 and url.scheme == "https" and owns_host(url.hostname or "")
         and url.path.rstrip("/") == "/drive/v1/files"
         and response.request.method == "GET"
     )

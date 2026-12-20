@@ -100,9 +100,9 @@ async function offerRequest(path, body) {
   }
   let response;
   try {
-    response = await fetch("http://127.0.0.1:30771" + path, options);
+    response = await fetch("http://127.0.0.1:" + refreshConfig.port + path, options);
   } catch {
-    throw Error("確認ツールに接続できません。索引と同じフォルダの「販売状況確認ツール.cmd」を起動してから、再度お試しください。");
+    throw Error("確認ツールに接続できません。ツールを起動し、索引と同じポートを使用しているか確認してください。");
   }
   const data = await response.json();
   if (!response.ok) {

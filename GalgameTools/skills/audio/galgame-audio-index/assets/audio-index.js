@@ -53,11 +53,11 @@ const offerTerms = {
   "标准版 / Hi-Res": "通常版 / ハイレゾ", "Apple 数字下载，日本区": "Apple ダウンロード版（日本）"
 };
 function displayPrice(value) {
-  return value?.replace("限时，通常", "期間限定・通常価格").replaceAll("单曲", "単曲").replaceAll("合辑", "アルバム").replaceAll("，", "、");
+  return value?.replace("日本国内条件免运费", "日本国内は条件付きで送料無料").replace("限时，通常", "期間限定・通常価格").replaceAll("单曲", "単曲").replaceAll("合辑", "アルバム").replaceAll("，", "、");
 }
 
 function offerField(value) {
-  return value?.split(" · ").map(part => offerTerms[part] || part.replace(/^运费 /, "送料 ").replace(/ 至 /g, "〜")).join(" / ");
+  return value?.split(" · ").map(part => offerTerms[part] || displayCaption(part).replace("日本国内条件免运费", "日本国内は条件付きで送料無料").replace(/^运费 /, "送料 ").replace(/ 至 /g, "〜")).join(" / ");
 }
 const captionLabels = JSON.parse($("index-captions").textContent);
 const displayCaption = label => Object.hasOwn(captionLabels, label) ? captionLabels[label] : label;
@@ -128,6 +128,25 @@ let copiedLinks = [];
 let sourceReviewDeferred = false;
 let combinedView = false;
 let toastTimer;
+// Historical notes remain searchable and copyable without changing the source JSON.
+function researchNote(value, css = "note") {
+  const text = displayCaption(value);
+  const simplified = /[这为从进认图盘见经无现过备买价档张联资应检线该发仅请报载删实专别网获还铺页结询类况链时场转给标证卖译费书录齐详优换补购广识临规级库单]/u;
+  if (!simplified.test(text)) {
+    return element("p", text, css);
+  }
+  const node = element("div", "", css);
+  const facts = new Set(text.match(/HTTP ?\d{3}|\d+(?:\.\d+)? ?(?:MiB|GiB|MB|GB|KFB)|\b(?:WAV|FLAC|MP3|CUE|LOG|RAR|ZIP)\b/gi));
+  if (facts.size) node.append([...facts].join("・") + " ");
+  const original = element("details");
+  const quote = element("blockquote", value);
+  quote.lang = "zh-CN";
+  original.append(element("summary", "調査記録の原文を表示（中国語）"), quote,
+    copyButton("原文をコピー", value));
+  node.append(original);
+  return node;
+}
+
 function element(tag, value, css) {
   const node = document.createElement(tag);
   if (value) node.textContent = value;
@@ -260,13 +279,15 @@ function channel(name, entries, price, owner) {
       const last = entry.refreshCheck;
       const limited = last.accessLimited ?? /HTTP (?:401|403|429)\b/.test(last.note);
       const status = last.confirmed ? "確認済み" : limited ? "アクセス制限" : "確認できず";
-      const timestamp = last.attemptedAt.slice(0, 16).replace("T", " ");
-      result.append(element("p", status + "（" + timestamp + "） " + last.note,
+      const timestamp = last.attemptedAt?.slice(0, 16).replace("T", " ");
+      const label = timestamp ? status + "（" + timestamp + "）" : status;
+      result.append(element("p", [label, last.note].filter(Boolean).join(" "),
         "note refresh-note" + (last.confirmed ? "" : " status-stale")));
     }
     if (entry.note && entry.note !== entry.refreshCheck?.note) {
       const date = entry.refreshCheck?.originalCheckedAt;
-      result.append(element("p", (date ? "前回までの調査（" + date + "） " : "") + entry.note, "note"));
+      if (date) result.append(element("small", "前回までの調査（" + date + "）"));
+      result.append(researchNote(entry.note));
     }
     section.append(result);
   }
@@ -334,9 +355,11 @@ function showArt(images) {
 }
 
 function ownedAudioSection(entry) {
-  if (!["included", "reissued"].includes(entry.localState)) return null;
+  if (!["included", "reissued", "alternate"].includes(entry.localState) && !entry.ownedAudio?.length) return null;
   const section = element("section");
   section.append(element("h2", entry.localState === "included" ? "収録先の音声" : "所持している対応版"));
+  const matchLabels = {full: "全編一致", partial: "一部一致", different: "別編集・別録音", unknown: "未確認"};
+  if (entry.audioMatch) section.append(element("p", "音声の一致範囲　" + matchLabels[entry.audioMatch], "note"));
   const versions = entry.ownedAudio || [];
   for (const audio of versions) {
     const item = element("div", "", "owned-audio");
@@ -361,11 +384,11 @@ function ownedAudioSection(entry) {
       }
     }
     item.append(audio.artwork?.length ? showArt(audio.artwork) :
-      element("p", audio.artNote || "対応版の画像は未確認です。", "note"));
+      researchNote(audio.artNote || "対応版の画像は未確認です。", "note"));
     section.append(item);
   }
   if (!versions.length) {
-    section.append(element("p", entry.ownedAudioNote || "対応する音声の保存先と画像は未確認です。", "note"));
+    section.append(researchNote(entry.ownedAudioNote || "対応する音声の保存先と画像は未確認です。", "note"));
   }
   return section;
 }
@@ -522,7 +545,7 @@ function releaseData(entry) {
     sites, groups, shops, gaps: sites.filter(s => !s.done).length,
     search: searchText([entry.company, entry.title, entry.catalog, entry.work, categoryLabel(entry.category),
       entry.note, entry.filename, entry.localPath, entry.localEvidence, entry.edition, entry.medium, entry.bonusStore, entry.contents, ...shops,
-      ...groups.flatMap(g => Object.entries(g.records).flatMap(([k, rows]) => [k, ...rows.flatMap(r => [r.label, r.note, r.formats, r.fileName, r.url])])),
+      ...groups.flatMap(g => Object.entries(g.records).flatMap(([k, rows]) => [k, ...rows.flatMap(r => [r.label, r.query, r.note, r.remaining, r.formats, r.fileName, r.url])])),
       ...Object.keys(entry.offers || {}), ...Object.keys(entry.sources || {}), ...(entry.ownedAudio || []).map(a => a.title)].join(" ")) };
 }
 
@@ -658,7 +681,7 @@ function releaseDetail(releaseInfo) {
       ["所持形式", displayCaption(entry.localFormat)], ["希望形式", displayCaption(entry.targetFormat)], ["所持記録", entry.localEvidence], ["調査メモ", entry.note]]) {
     if (text) {
       const p = element("div", "", "note fact");
-      p.append(element("span", label), element("p", text));
+      p.append(element("span", label), researchNote(text));
       info.append(p);
     }
   }
@@ -674,12 +697,12 @@ function releaseDetail(releaseInfo) {
   const ownedAudio = ownedAudioSection(entry);
   imageSection.append(element("h2", ownedAudio ? "対象商品のジャケット・ブックレット・盤面" : "ジャケット・ブックレット・盤面"));
   if (entry.artwork?.length) imageSection.append(showArt(entry.artwork));
-  if (entry.artNote || !entry.artwork?.length) imageSection.append(element("p", entry.artNote || "同じ版の画像は未確認です。", "note"));
+  if (entry.artNote || !entry.artwork?.length) imageSection.append(researchNote(entry.artNote || "同じ版の画像は未確認です。", "note"));
   for (const [key, label] of Object.entries({Cover:"表紙", Back:"裏面", Disc:"盤面", Obi:"帯", BK:"冊子"})) {
     const text = entry.artChecks?.[key];
     if (text) {
       const row = element("div", "", "note fact");
-      row.append(element("span", label), element("p", text));
+      row.append(element("span", label), researchNote(text));
       imageSection.append(row);
     }
   }

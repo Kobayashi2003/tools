@@ -13,11 +13,11 @@ from tempfile import NamedTemporaryFile
 from unicodedata import normalize
 from urllib.parse import urlsplit
 
-from build_index import build, combined_index_scope, refresh_key
+from build_index import build, refresh_key
+from index_layout import DEFAULT_PORT, combined_index_scope, relative_path
 from offer_check import apply_check, browser_checks, yen
 from offer_links import listing, offer_targets
 
-PORT = 30771
 JOB_PATH = re.compile(r"/jobs/([a-f0-9]{32})(/cancel)?")
 
 
@@ -44,14 +44,39 @@ def result_changed(before: dict, after: dict) -> bool:
             normalized_shipping(before["shipping"]) != normalized_shipping(after["shipping"]))
 
 
+def refresh_scope(data):
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        raise ValueError("Invalid combined index")
+    scope = combined_index_scope(data.get("title"))
+    if not scope or data.get("combined") is not True or data.get("refreshEnabled") is not True:
+        raise ValueError("Expected a refresh-enabled combined index")
+    return scope
+
+
 class RefreshServer(ThreadingHTTPServer):
-    def __init__(self, root: Path, port: int):
+    def __init__(self, root: Path, port: int, sources=()):
         self.root = root.resolve(strict=True)
+        # Only the local operator can override a source. Requests contain an index title.
+        self.sources = {}
+        for path in sources:
+            source = path.resolve(strict=True)
+            scope = refresh_scope(json.loads(source.read_bytes()))
+            if scope in self.sources:
+                raise ValueError(f"Duplicate index source for {scope}")
+            self.sources[scope] = source
         self.key = refresh_key(self.root)
         self.jobs = {}
         self.lock = threading.Lock()
         super().__init__(("127.0.0.1", port), RefreshHandler)
         self.host_header = f"127.0.0.1:{self.server_port}"
+
+    def source_for(self, scope):
+        if scope in self.sources:
+            return self.sources[scope]
+        path = self.root / relative_path("combinedJson", scope=scope)
+        if not path.resolve().is_relative_to(self.root):
+            raise ValueError("Index data outside root requires an explicit source")
+        return path
 
     def select(self, payload: dict) -> tuple[Path, dict]:
         index, ids, urls = (payload.get(k) for k in ("index", "ids", "urls"))
@@ -62,10 +87,10 @@ class RefreshServer(ThreadingHTTPServer):
             raise ValueError
         if not isinstance(urls, list) or not urls or len(urls) > 5000 or not all(isinstance(u, str) and listing(u) for u in urls):
             raise ValueError
-        source = self.root / "音声索引資料" / f"{scope}.json"
+        source = self.source_for(scope)
         data = json.loads(source.read_bytes())
-        if not data.get("refreshEnabled"):
-            raise ValueError
+        if refresh_scope(data) != scope:
+            raise ValueError("Index title and source do not match")
         selected, links = set(ids), set(urls)
         targets = {}
         for entry in data["entries"]:
@@ -117,6 +142,8 @@ class RefreshServer(ThreadingHTTPServer):
     def merge(self, source: Path, targets: dict, results: dict) -> tuple[dict, list, int]:
         before = source.read_bytes()
         data = json.loads(before)
+        if self.source_for(refresh_scope(data)) != source:
+            raise ValueError("Index scope changed during refresh")
         updates, outcomes = {}, {}
         skipped = 0
         entries_by_id = {entry["id"]: entry for entry in data["entries"]}
@@ -238,7 +265,7 @@ class RefreshHandler(BaseHTTPRequestHandler):
             source, targets = self.server.select(payload)
             if not targets:
                 raise ValueError
-        except (ValueError, OSError, TypeError):
+        except (ValueError, OSError, TypeError, KeyError, AttributeError):
             return self.reply({"message": "選択した範囲に確認対象の商品リンクがありません。"}, 400)
         with self.server.lock:
             active = next((job for job in self.server.jobs.values() if job["state"] in {"running", "saving"}), None)
@@ -264,9 +291,17 @@ class RefreshHandler(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser(description="音声一覧の販売状況確認ツール")
     parser.add_argument("index_folder", type=Path)
-    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--source", type=Path, action="append", default=[],
+                        help="Explicit combined JSON source, once per collection scope")
     args = parser.parse_args()
-    with RefreshServer(args.index_folder, args.port) as server:
+    if not 1 <= args.port <= 65535:
+        parser.error("Invalid port")
+    try:
+        server = RefreshServer(args.index_folder, args.port, args.source)
+    except (ValueError, OSError, AttributeError) as error:
+        parser.error(str(error))
+    with server:
         print(f"販売状況の確認ツールを起動しました  http://{server.host_header}", flush=True)
         try:
             server.serve_forever()
@@ -276,4 +311,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

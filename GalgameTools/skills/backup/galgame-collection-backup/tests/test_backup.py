@@ -1,0 +1,84 @@
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from inventory import layout
+
+
+class RoundTrip(unittest.TestCase):
+    def test_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            dest = base / 'out'
+            dest.mkdir()
+            source = base / 'in'
+            paths, secondary = layout()
+            rel = Path('Test') / paths['audio.main']
+            album = source / rel / '[250101] 作品'
+            (album / 'BK').mkdir(parents=True)
+            (album / 'BK/01.jpg').write_bytes(b'picture')
+            track = album / '01.wav'
+            track.write_bytes(b'sample')
+            marker = album.parent / '# [240101] 特典.webp'
+            marker.write_bytes(b'marker')
+            archive = dest / rel / '[250101] 作品 (WAV+BK).rar'
+            script = Path(__file__).resolve().parents[1] / 'scripts/backup.py'
+
+            def run(*args, success=True):
+                scope = ['--producer', 'Test'] if '--item' in args else ['--all']
+                result = subprocess.run([sys.executable, '-B', '-X', 'utf8', script,
+                                         '--target', dest, '--source', source, *args, *scope],
+                                        capture_output=True)
+                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+                return result.stdout
+
+            group = album.parent / 'Group'
+            group.mkdir()
+            (group / 'child.wav').write_bytes(b'sample')
+            run('run', success=False)
+            self.assertFalse(list(dest.iterdir()))
+            (group / 'child.wav').unlink()
+            group.rmdir()
+            sub = source / 'Test' / sorted(secondary)[0]
+            sub.mkdir(parents=True)
+            (sub / 'Clip.wav').write_bytes(b'clip')
+            self.assertIn(b'Clip (WAV).rar', run('plan'))
+            (sub / 'Clip.wav').unlink()
+            run('plan')
+            self.assertFalse(list(dest.iterdir()))
+            run('run')
+            self.assertTrue(archive.is_file())
+            self.assertEqual((dest / rel / marker.name).read_bytes(), b'marker')
+            self.assertIn(b"'skip': 2", run('run'))
+            track.write_bytes(b'new content')
+            run('run')
+            run('verify', '--full')
+            output = base / 'restored'
+            run('restore', '--output', output)
+            self.assertEqual((output / track.relative_to(source)).read_bytes(), b'new content')
+            run('restore', '--output', output, success=False)
+            cue = album / 'track.cue'
+            cue.write_bytes(b'cue')
+            run('run')
+            self.assertTrue(archive.exists())
+            other = base / 'latest'
+            run('restore', '--output', other)
+            self.assertEqual((other / cue.relative_to(source)).read_bytes(), b'cue')
+            archive = dest / rel / '[250101] 作品 (WAV+CUE+BK).rar'
+            single = base / 'single'
+            run('restore', '--item', 'Test/missing', '--output', single, success=False)
+            self.assertFalse(single.exists())
+            run('restore', '--item', album.relative_to(source).as_posix(), '--output', single)
+            self.assertTrue((single / cue.relative_to(source)).exists())
+            self.assertFalse((single / rel / marker.name).exists())
+            archive.write_bytes(b'invalid')
+            failed = base / 'invalid'
+            run('restore', '--item', album.relative_to(source).as_posix(), '--output', failed, success=False)
+            self.assertFalse(failed.exists())
+            run('verify', success=False)
+            run('run', success=False)
+            self.assertEqual(archive.read_bytes(), b'invalid')
