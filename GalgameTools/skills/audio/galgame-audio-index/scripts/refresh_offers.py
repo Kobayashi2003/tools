@@ -95,7 +95,7 @@ class RefreshServer(ThreadingHTTPServer):
         targets = {}
         for entry in data["entries"]:
             if entry["id"] in selected:
-                rows = {u: row for u, (_, row) in offer_targets(entry).items() if u in links}
+                rows = {u: matches for u, matches in offer_targets(entry).items() if u in links}
                 if rows:
                     targets[entry["id"]] = rows
         return source, targets
@@ -150,28 +150,34 @@ class RefreshServer(ThreadingHTTPServer):
         for entry_id, selected in targets.items():
             entry = entries_by_id.get(entry_id)
             selection = offer_targets(entry) if entry else {}
-            for url, previous in selected.items():
+            for url, snapshots in selected.items():
                 result = results.get(url)
                 if not result:
                     continue
-                if url not in selection or selection[url][1] != previous:
-                    skipped += 1
-                    continue
-                _, row = selection[url]
-                current = apply_check(row, result)
-                previous_fields = result_fields(previous)
-                current_fields = result_fields(current)
-                changed = bool(result.status) and result_changed(previous_fields, current_fields)
-                outcome = outcomes.get(url)
-                if changed or not outcome:
-                    outcomes[url] = {
-                        "url": url, "title": entry["title"], "status": result.status,
-                        "changed": changed, "before": previous_fields, "after": current_fields,
-                        "note": result.note, "accessLimited": result.access_limited,
-                    }
-                row.clear()
-                row.update(current)
-                updates[entry_id] = entry["offers"]
+                # Consume each unchanged (store, row) pair at most once, even after reordering.
+                candidates = selection.get(url, [])
+                for snapshot in snapshots:
+                    try:
+                        index = candidates.index(snapshot)
+                    except ValueError:
+                        skipped += 1
+                        continue
+                    _, row = candidates.pop(index)
+                    _, previous = snapshot
+                    current = apply_check(row, result)
+                    previous_fields = result_fields(previous)
+                    current_fields = result_fields(current)
+                    changed = bool(result.status) and result_changed(previous_fields, current_fields)
+                    outcome = outcomes.get(url)
+                    if changed or not outcome:
+                        outcomes[url] = {
+                            "url": url, "title": entry["title"], "status": result.status,
+                            "changed": changed, "before": previous_fields, "after": current_fields,
+                            "note": result.note, "accessLimited": result.access_limited,
+                        }
+                    row.clear()
+                    row.update(current)
+                    updates[entry_id] = entry["offers"]
         if updates:
             self.publish(source, before, data)
         return updates, list(outcomes.values()), skipped

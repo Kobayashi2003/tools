@@ -173,6 +173,37 @@ class RefreshReport(unittest.TestCase):
             self.server.merge(source, targets, {AUCTION: Check("Fixture", "sold")})
         self.assertEqual(source.read_bytes(), before)
 
+    def test_duplicate_link_preserves_each_store_record(self):
+        old = {"status": "unchecked", "url": AUCTION}
+        source, _ = self.prepare(old)
+        data = json.loads(source.read_bytes())
+        rows = data["entries"][0]["offers"]
+        rows["Yahoo!オークション"] = [dict(old, note="別の調査")]
+        rows["Yahoo!"].append(dict(old, status="not_applicable"))
+        source.write_text(json.dumps(data), encoding="utf-8")
+        source, targets = self.select()
+        updated, outcomes, skipped = self.server.merge(source, targets, {AUCTION: Check("Fixture", "sold")})
+        self.assertEqual((len(outcomes), skipped), (1, 0))
+        self.assertEqual(updated["fixture"]["Yahoo!"][0]["status"], "sold")
+        self.assertEqual(updated["fixture"]["Yahoo!"][1]["status"], "not_applicable")
+        self.assertEqual(updated["fixture"]["Yahoo!オークション"][0]["status"], "sold")
+        self.assertEqual(updated["fixture"]["Yahoo!オークション"][0]["note"], "別の調査")
+
+    def test_duplicate_link_leaves_edited_rows_untouched(self):
+        old = {"status": "unchecked", "url": AUCTION}
+        source, _ = self.prepare(old)
+        data = json.loads(source.read_bytes())
+        rows = data["entries"][0]["offers"]["Yahoo!"]
+        rows.append(dict(old, note="既存"))
+        source.write_text(json.dumps(data), encoding="utf-8")
+        source, targets = self.select()
+        rows[1]["note"] = "編集中"
+        source.write_text(json.dumps(data), encoding="utf-8")
+        updated, outcomes, skipped = self.server.merge(source, targets, {AUCTION: Check("Fixture", "sold")})
+        self.assertEqual((len(outcomes), skipped), (1, 1))
+        self.assertEqual(updated["fixture"]["Yahoo!"][0]["status"], "sold")
+        self.assertEqual(updated["fixture"]["Yahoo!"][1], rows[1])
+
     def test_result_for_removed_entry_is_counted_as_skipped(self):
         source, targets = self.prepare({"status": "unchecked", "url": AUCTION})
         data = json.loads(source.read_bytes())

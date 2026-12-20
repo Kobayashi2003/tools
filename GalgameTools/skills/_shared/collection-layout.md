@@ -6,7 +6,7 @@ Iドライブの通常整理で使う分類ごとのパス変数、パス、相�
 
 - 整理先の指定がない場合は、部分整理と完全整理の両方で既存メーカーと対象の発売版を確認する。対象版の既存フォルダを優先し、メーカーがどちらにもなければ部分整理を使う。候補が両方にあり対象版でも決められない場合は利用者に確認する。
 - 音声はメーカー整理先から `audio.main`、`audio.other` の該当する下位分類、`mixedContent` を解決する。マーカーは対応する音声分類に置く。BONUSは確認済みのゲームフォルダから該当する `bonus.*` を解決する。
-- パッチは対応版のゲームフォルダから該当する種別のテンプレートを解決する。単独配布か複数配布か未確認で番号付きのテンプレートがある種別では、両方を渡す。全CGセーブは `fullSavePathTemplate` の基準となるゲームフォルダを確定し、`{archiveName}` はそのまま渡す。
+- パッチは対応版のゲームフォルダを基準にする。修正の配布形態が未確定なら `patch.update` と `patch.updatePackage` を、番号の要否が未確定なら該当種別の単独用と番号付きを渡す。全CGセーブは `fullSavePathTemplate` の基準となるゲームフォルダを確定し、`{archiveName}` はそのまま渡す。
 - 音声索引はメーカー別なら既存のメーカー整理先に1メーカー1ページで作る。完全整理・部分整理の統合索引は、別指定がなければ `audioIndex.combinedRoot` を使い、既存HTMLとJSONの名前・タイトルを保持する。索引内部の配置は [索引ファイルと画像の相対配置](../audio/galgame-audio-index/references/audio-index-layout.md) を使う。
 
 ## ファイルツリーの例
@@ -26,6 +26,7 @@ I:/
         │       ├── BONUS/
         │       │   └── ムービー/
         │       ├── PATCH/
+        │       │   ├── update101.zip
         │       │   └── {patchPackageName}/
         │       ├── PATCH_CRACK/
         │       │   └── crack/
@@ -92,8 +93,8 @@ I:/
 | 単独の宣伝映像 | `bonus.movies` | `BONUS/ムービー` | 対応ゲームフォルダ | — |
 | フライヤー | `bonus.flyers` | `BONUS/フライヤー` | 対応ゲームフォルダ | 確認済みの配置例 |
 | 店舗特典 | `bonus.shopExtras` | `BONUS/店舗特典` | 対応ゲームフォルダ | 確認済みの配置例。音声や複合セットは内容による分類を優先 |
-| 公式修正などの親フォルダ | `patch.update` | `PATCH` | 対応ゲームフォルダ | 通常パッチの親フォルダ |
-| 公式修正などのパッチ一式 | `patch.updatePackage` | `PATCH/{patchPackageName}` | 対応ゲームフォルダ | `{patchPackageName}` はパッチ一式のフォルダ名。 |
+| 公式修正などの親フォルダ | `patch.update` | `PATCH` | 対応ゲームフォルダ | 公式修正の単一原本は配布時の名前で直下に保存 |
+| 公式修正などのパッチ一式 | `patch.updatePackage` | `PATCH/{patchPackageName}` | 対応ゲームフォルダ | `{patchPackageName}` は複数ファイルの一式や同名原本を区別するフォルダ名。 |
 | 認証回避・ディスク不要パッチ | `patch.crack` | `PATCH_CRACK/crack` | 対応ゲームフォルダ | — |
 | 複数の独立した認証回避・ディスク不要パッチ | `patch.crackNumbered` | `PATCH_CRACK/crack{number}` | 対応ゲームフォルダ | `{number}` は同じゲーム版におけるパッチ一式ごとの通し番号。 |
 | 無修正パッチ | `patch.uncensored` | `PATCH_UNCENSORED/uncensored patch{methodSuffix}` | 対応ゲームフォルダ | `{methodSuffix}` は ` (AI)` または ` (Hand Drawn)`。先頭に半角スペースを1つ含め、制作方式が未確認なら空文字。 |

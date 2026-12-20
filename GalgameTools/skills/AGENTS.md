@@ -29,7 +29,8 @@ Apply these rules to each item in `destinations`. An explicit path or `deferred`
 
 ## Original release archives
 
-- Keep original ZIP, RAR, and other release archives by default. After extraction, final placement, and verification, keep the originals together under `workingArea.processedArchives` in the [collection path table](_shared/collection-layout.md#ルートと作業領域). Follow the user's instructions for a different destination or deletion.
+- Keep archives that are themselves collection items, such as official patch packages or installer volumes, with the product.
+- Retain outer distribution archives by default. After extraction, final placement, and verification, store them together under `workingArea.processedArchives` in the [collection path table](_shared/collection-layout.md#ルートと作業領域). Follow the user's instructions for a different destination or deletion.
 - Move all volumes of a split archive together and preserve any existing file with the same name. When moving across drives, verify the destination hashes before removing the source files. Leave unprocessed or unverified archives at their input location and skip the processed-archive folder on later intake passes.
 
 ## Distribution-group images

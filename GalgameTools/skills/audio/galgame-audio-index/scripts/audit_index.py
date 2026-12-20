@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from build_index import (EXCHANGE_RATES, REVIEW_SITES, normalize_categories,
                          refresh_config, render_template, validate)
-from index_layout import output_filename
+from index_layout import combined_index_scope, output_filename
 
 ALIASES = {"绯月": "緋月", "Mercari": "メルカリ", "Surugaya": "駿河屋",
            "ero-voice": "Seesaa Wiki", "煤炉": "メルカリ", "骏河屋": "駿河屋", "Sofmap": "ソフマップ"}
@@ -122,13 +122,14 @@ def audit(data, folder, base=None, inventories=()):
     for product_id, image in missing_images:
         issue("missing-image", product_id, image)
     normalize_categories(data)
+    missing_list = data.get("combined") and combined_index_scope(data.get("title")) is not None
     for group in ("entries", "resolvedEntries"):
         for entry in data.get(group, []):
             key = entry["id"]
             active = group == "entries"
             state = entry.get("localState")
             if active:
-                if data.get("combined") and (state == "archived" or entry.get("audioMatch") == "full"):
+                if missing_list and (state == "archived" or entry.get("audioMatch") == "full"):
                     issue("resolved-still-listed", key)
                 if state == "unverified" or entry["category"] == "分类待确认":
                     issue("unverified-item", key)
@@ -142,7 +143,10 @@ def audit(data, folder, base=None, inventories=()):
                 issue("unverified-relationship", key)
             if not active and state != "archived" and entry.get("audioMatch") != "full":
                 issue("unconfirmed-resolution", key)
-            if active or entry.get("localPath") or not entry.get("ownedAudio"):
+            # Catalog research can precede placement. The two missing lists track physical markers.
+            expects_file = state in {"archived", "partial", "upgrade"} or entry.get("filename")
+            expects_marker = active and missing_list and state != "unverified"
+            if "localPath" in entry or expects_file or expects_marker:
                 check_path(entry.get("localPath"), key, True)
             for owner in entry.get("ownedAudio", []):
                 check_path(owner.get("localPath"), key)

@@ -82,3 +82,30 @@ class RoundTrip(unittest.TestCase):
             run('verify', success=False)
             run('run', success=False)
             self.assertEqual(archive.read_bytes(), b'invalid')
+
+    def test_empty_marker_scan_still_reports_existing_backups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            target = base / "Backup"
+            target.mkdir()
+            source = base / "Collection"
+            rel = Path("Sample") / layout()[0]["audio.main"] / "[240101]「A」.txt"
+            item = source / rel
+            item.parent.mkdir(parents=True)
+            item.touch()
+            script = Path(__file__).resolve().parents[1] / "scripts/backup.py"
+
+            def execute(command):
+                return subprocess.run([sys.executable, "-B", "-X", "utf8", script, command, "--target", target,
+                                       "--source", source, "--all", "--placeholders-only"], capture_output=True)
+
+            plan = execute("plan")
+            self.assertEqual(plan.returncode, 0, plan.stderr)
+            self.assertFalse(list(target.iterdir()))
+            self.assertEqual(execute("run").returncode, 0)
+            item.unlink()
+            for command in ("plan", "run"):
+                result = execute(command)
+                self.assertIn(b"REVIEW retained", result.stdout)
+                self.assertEqual(result.returncode, 1)
+                self.assertTrue((target / rel).is_file())

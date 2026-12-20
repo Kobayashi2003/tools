@@ -118,3 +118,22 @@ class AuditIndex(unittest.TestCase):
         self.entry["offers"] = {"Mercari": [dict(status="unchecked", refreshCheck={"confirmed": "false"})]}
         with self.assertRaisesRegex(ValueError, "refreshCheck"):
             self.generate()
+
+    def test_research_only_entry_has_no_marker_path(self):
+        del self.entry["localPath"]
+        self.data.update(combined=False, company="Sample", refreshEnabled=False)
+        self.generate()
+        self.assertFalse(audit(self.data, self.root)["issues"])
+        self.entry["localState"] = "archived"
+        self.generate()
+        self.assertEqual([i["code"] for i in audit(self.data, self.root)["issues"]], ["missing-path"])
+
+    def test_custom_catalog_can_list_owned_items(self):
+        self.entry["localState"] = "archived"
+        self.entry["localPath"] = str(self.root)
+        self.data.update(title="全作品の音声", refreshEnabled=False)
+        self.generate()
+        self.assertFalse(audit(self.data, self.root)["issues"])
+        self.data["title"] = "未所持の音声一覧（完全整理）"
+        self.generate()
+        self.assertEqual([i["code"] for i in audit(self.data, self.root)["issues"]], ["resolved-still-listed"])

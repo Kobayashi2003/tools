@@ -33,8 +33,8 @@ def report(*values, **kwargs):
         logging.info(' '.join(map(str, values)))
 
 
-def process(args, rows):
-    grouped = {}
+def process(args, rows, empty):
+    grouped = {name: [] for name in empty}
     for row in rows:
         grouped.setdefault(row[1].parts[0], []).append(row)
     if args.command in ('verify', 'restore'):
@@ -129,13 +129,21 @@ def process(args, rows):
                 stats['failed'] += 1
                 report('ERROR', name, e)
                 failures += 1
-        if items:
-            for n in data.keys() - current:
-                if args.item and data[n]['source'] != args.item:
+        if args.command in ('plan', 'run'):
+            input_paths = {row[1].as_posix() for row in items}
+            for n in sorted(data.keys() - current):
+                record = data[n]
+                if args.item and record['source'] != args.item:
                     continue
-                if not args.placeholders_only or data[n]['marker']:
+                if args.placeholders_only and not record['marker']:
+                    continue
+                if record.get('historical') or record['source'] in input_paths:
+                    report('HISTORY retained', n)
+                    stats['historical'] += 1
+                else:
                     report('REVIEW retained', n)
                     stats['retained'] += 1
+                    failures += 1
         report(producer, dict(stats), 'free_bytes', shutil.disk_usage(args.target).free)
     return int(bool(failures))
 
@@ -165,9 +173,11 @@ def main():
     if a.command in ('estimate', 'plan', 'run') and not a.source:
         parser.error('Specify --source with the parent directory of the producers')
     roots = [p.resolve(strict=True) for p in (a.source or [])]
-    rows = []
+    rows, empty = [], []
     if a.command in ('plan','run','estimate'):
-        rows, errors = inventory(roots, set(a.producer or []), a.placeholders_only)
+        rows, errors, empty = inventory(roots, set(a.producer or []), a.placeholders_only)
+        for producer in empty:
+            report('EMPTY', producer)
         if a.item:
             rows = [r for r in rows if r[1].as_posix() == a.item]
             if not rows:
@@ -176,7 +186,7 @@ def main():
             report('REVIEW', e)
         report(len(rows),'items,',sum(x[3] for x in rows),'markers,',
               sum(st.st_size for row in rows for st in row[4].values()),'source bytes')
-        if not rows:
+        if not rows and (not empty or a.item):
             return int(bool(errors))
         if a.command == 'estimate':
             for producer, count in sorted(Counter(r[1].parts[0] for r in rows).items()):
@@ -193,7 +203,7 @@ def main():
     if any(overlap(r,a.target) for r in roots):
         parser.error('Source and target overlap')
     report('Free bytes', shutil.disk_usage(a.target).free)
-    if a.command in ('run','restore','verify') and not a.placeholders_only:
+    if a.command in ('restore','verify') or (a.command == 'run' and any(not row[3] for row in rows)):
         preflight(a)
     meta = safe(a.target,'.backup')
     a.manifests = safe(meta,'manifest')
@@ -206,8 +216,8 @@ def main():
         parser.error('--output is for restore only')
     if a.command in ('restore','verify') and not a.manifests.is_dir():
         parser.error('Manifest directory missing')
-    if a.command != 'run':
-        return process(a,rows) or int(bool(errors))
+    if a.command != 'run' or not rows:
+        return process(a, rows, empty) or int(bool(errors))
     flag = safe(meta,'collection-v1')
     if not flag.is_file():
         if any(p.name.lower() not in ('$recycle.bin','system volume information') for p in a.target.iterdir()):
@@ -221,7 +231,7 @@ def main():
                             level=logging.INFO, format='%(asctime)s %(message)s')
         for message in errors:
             logging.warning(message)
-        return process(a, rows) or int(bool(errors))
+        return process(a, rows, empty) or int(bool(errors))
 
 
 if __name__ == '__main__':

@@ -109,17 +109,28 @@ def format_label(files, item, art):
 def inventory(roots, selected, only_markers=False):
     paths, sub = layout()
     groups = {}
-    rows, errors = [], []
+    selected_keys = {name.casefold() for name in selected}
+    missing = set(selected)
+    rows, errors, empty = [], [], []
     for root in roots:
         for producer in root.iterdir():
-            if selected and producer.name not in selected:
+            key = producer.name.casefold()
+            if selected_keys and key not in selected_keys:
                 continue
             if producer.is_dir():
-                groups.setdefault(producer.name, []).append(producer)
-    for name, producers in groups.items():
+                missing.discard(producer.name)
+                groups.setdefault(key, []).append(producer)
+    for producers in groups.values():
+        name = producers[0].name
+        if any(p.name != name for p in producers):
+            errors.append(f"Producer name collision: {', '.join(map(str, producers))}")
+            continue
+        if selected and name not in selected:
+            continue
         start = len(rows)
         issues = []
         seen = set()
+        sources = {}
         try:
             for producer in producers:
                 folders = categories(check(producer), paths, sub, issues)
@@ -132,6 +143,11 @@ def inventory(roots, selected, only_markers=False):
                         if only_markers and not marker:
                             continue
                         try:
+                            # Restore uses the original relative path regardless of the RAR format suffix.
+                            key = rel.as_posix().casefold()
+                            if key in sources:
+                                raise ValueError(f"Restore path collision: {sources[key]} and {p}")
+                            sources[key] = p
                             files = dict(walk(p)) if p.is_dir() else {p: p.stat()}
                             if not files:
                                 raise ValueError(f'Empty folder: {p}')
@@ -154,7 +170,7 @@ def inventory(roots, selected, only_markers=False):
             del rows[start:]
             errors.extend(issues)
         elif len(rows) == start:
-            print('EMPTY', name)
-    if selected - groups.keys():
-        errors.append(f'Producer not found: {selected - groups.keys()}')
-    return rows, errors
+            empty.append(name)
+    if missing:
+        errors.append(f'Producer not found: {missing}')
+    return rows, errors, empty

@@ -40,13 +40,12 @@ def listing(url: str) -> Listing | None:
     return None
 
 
-def offer_targets(entry: dict) -> dict[str, tuple[str, dict]]:
-    return {
-        row["url"]: (store, row)
-        for store, rows in entry.get("offers", {}).items()
-        for row in rows
-        if row.get("url") and row["status"] not in {"buyback", "not_applicable"} and listing(row["url"])
-    }
-
-
-
+def offer_targets(entry: dict) -> dict[str, list[tuple[str, dict]]]:
+    """Check a URL once while keeping every eligible row, including old store aliases."""
+    targets = {}
+    for store, rows in entry.get("offers", {}).items():
+        for row in rows:
+            url = row.get("url")
+            if row["status"] not in {"buyback", "not_applicable"} and listing(url):
+                targets.setdefault(url, []).append((store, row))
+    return targets

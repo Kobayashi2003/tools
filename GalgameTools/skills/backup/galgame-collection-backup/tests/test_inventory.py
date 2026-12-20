@@ -21,7 +21,8 @@ class Boundaries(unittest.TestCase):
                 (album/'a.wav').write_bytes(b'a')
             (root/'Mixed'/main/'cover.jpg').write_bytes(b'picture')
             (root/'Good'/main/'## [2505XX]「Marker」.txt').touch()
-            rows, issues = inventory([root], set())
+            rows, issues, empty = inventory([root], set())
+            self.assertEqual(empty, ["Empty"])
             self.assertEqual(len(issues), 1)
             self.assertEqual([row[1].parts[0] for row in rows], ['Good', 'Good'])
             self.assertEqual(sum(row[3] for row in rows), 1)
@@ -40,7 +41,31 @@ class Boundaries(unittest.TestCase):
             for name in names:
                 (main / name).touch()
             (main / "[240101]「A」.flac").write_bytes(b"audio")
-            rows, errors = inventory([root], set(), only_markers=True)
+            rows, errors, empty = inventory([root], set(), only_markers=True)
             self.assertFalse(errors)
             self.assertEqual({row[0].name for row in rows}, names)
             self.assertTrue(all(row[3] for row in rows))
+
+    def test_distinct_formats_cannot_claim_one_restore_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roots = [Path(tmp) / "One", Path(tmp) / "Two"]
+            for root, extension in zip(roots, ["wav", "flac"]):
+                album = root / "Sample" / layout()[0]["audio.main"] / "[240101]「Album」"
+                album.mkdir(parents=True)
+                (album / ("track." + extension)).write_bytes(b"track")
+            rows, issues, empty = inventory(roots, set())
+            self.assertEqual(rows, [])
+            self.assertIn("Restore path collision", issues[0])
+
+    def test_windows_producer_case_conflict_is_isolated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roots = [Path(tmp) / "One", Path(tmp) / "Two"]
+            for root, name in zip(roots, ["Sample", "SAMPLE"]):
+                folder = root / name / layout()[0]["audio.main"]
+                folder.mkdir(parents=True)
+                (folder / ("「" + name + "」.txt")).touch()
+            for selected in (set(), {"Sample"}):
+                with self.subTest(selected=selected):
+                    rows, issues, empty = inventory(roots, selected)
+                    self.assertEqual(rows, [])
+                    self.assertIn("Producer name collision", issues[0])
