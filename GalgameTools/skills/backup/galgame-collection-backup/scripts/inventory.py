@@ -6,8 +6,10 @@ import os
 import re
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / '_shared'))
-from collection_files import IMAGES as IMAGE, PRODUCT, layout_paths, marker_kind
+SKILLS_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "_shared" / "paths.py").is_file())
+sys.path.insert(0, str(SKILLS_ROOT))
+from _shared.paths import layout_paths
+from _shared.collection_files import IMAGES as IMAGE, PRODUCT, marker_kind
 
 
 def layout():
@@ -16,7 +18,7 @@ def layout():
     sub = {Path(v) for k, v in entries.items()
            if k.startswith('audio.') and Path(v).parent == paths['audio.other']}
     if not sub or any(len(v.parts) != 1 or v.anchor or v.name == '..' for v in paths.values()):
-        raise ValueError('Check _shared/collection-layout.md')
+        raise ValueError('Check _shared/collection-layout.toml')
     return paths, sub
 
 

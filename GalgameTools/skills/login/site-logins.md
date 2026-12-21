@@ -1,6 +1,6 @@
 # サイト別ログインの共通ルール
 
-コマンドの基準は `skills/` の親フォルダー。通常のログインは [緋月](login-kf/SKILL.md)、[PikPak](login-pikpak/SKILL.md)、[2DFan](login-2dfan/SKILL.md) の該当手順を使う。各スキルはWindowsのChromeとuvで [共通スクリプト](site_login.py) を実行する。
+コマンドの基準は `skills/`。通常のログインは [緋月](login-kf/SKILL.md)、[PikPak](login-pikpak/SKILL.md)、[2DFan](login-2dfan/SKILL.md) の該当手順を使う。各スキルはWindowsのChromeとuvで [共通スクリプト](site_login.py) を実行する。
 
 ## Cookieの確認と再取得
 

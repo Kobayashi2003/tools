@@ -9,14 +9,14 @@ import secrets
 import tempfile
 from urllib.parse import urlsplit
 
-from index_layout import DEFAULT_PORT, combined_index_scope, output_filename, relative_path
+from index_layout import DEFAULT_PORT, SKILL, combined_index_scope, output_filename, relative_path
 from offer_links import offer_targets
 
-TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "audio-index.html"
+TEMPLATE = SKILL / "assets" / "audio-index.html"
 EXCHANGE_RATES = TEMPLATE.with_name("exchange-rates.json")
 CATEGORIES = TEMPLATE.with_name("categories.json")
 SOURCE_STATES = {"valid", "verify", "blocked", "expired", "lead", "not_found", "unchecked"}
-REVIEW_SITES = json.loads((TEMPLATE.parents[2] / "review-sites.json").read_text(encoding="utf-8"))
+REVIEW_SITES = json.loads((SKILL.parent / "review-sites.json").read_text(encoding="utf-8"))
 OFFER_STATES = {"blocked", "available", "verify", "sold", "out_of_stock", "removed", "buyback", "lead", "not_found", "unchecked", "not_applicable"}
 
 

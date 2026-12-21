@@ -1,0 +1,5 @@
+# Absolute parent directories. Use forward slashes for Windows or UNC paths.
+[roots]
+collection = ""
+nukige = ""
+workspace = ""

@@ -1,12 +1,19 @@
 """Resolve index-relative paths from the documented layout, independently of a collection drive."""
 from pathlib import Path, PureWindowsPath
-import sys
+import re
 
-SKILL = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SKILL.parents[1] / "_shared"))
-from collection_files import layout_paths
+SKILL = next(p for p in Path(__file__).resolve().parents if (p / "SKILL.md").is_file())
 
-PATHS = layout_paths(SKILL / "references" / "audio-index-layout.md")
+
+def index_paths(source):
+    """Read the variable and path columns of the index layout table."""
+    pairs = re.findall(r'^\|[^|]*\| `([\w.]+)` \| `([^`]+)`', source.read_text('utf8'), re.M)
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError(f'Duplicate path in {source}')
+    return dict(pairs)
+
+
+PATHS = index_paths(SKILL / "references" / "audio-index-layout.md")
 DEFAULT_PORT = 30771
 
 

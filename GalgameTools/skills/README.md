@@ -2,7 +2,7 @@
 
 Organize visual novels by release, verify local files and track missing audio across collections.
 
-[Architecture](#skill-dependencies) · [Organizers](#choose-an-organizer) · [Archive](#archive) · [Audio](#audio) · [Login](#login) · [Rules](#shared-rules) · [Tools](#script-entry-points) · [Tests](#verification)
+[Architecture](#skill-dependencies) · [Organizers](#choose-an-organizer) · [Archive](#archive) · [Audio](#audio) · [Login](#login) · [Rules](#shared-rules) · [Paths](#path-configuration) · [Tools](#script-entry-points) · [Tests](#verification)
 
 ## Skill dependencies
 
@@ -94,9 +94,35 @@ For one operation, open the relevant skill below. The last column lists the skil
 
 **Coverage rule.** Check every site in scope. Only a complete GGBases search with suitable links or a verified Seiya save can end a search before its fallback. If both sites were requested, check both. Record blocked sites as incomplete.
 
+## Path configuration
+
+Run these examples from `skills/`. The [layout](_shared/collection-layout.md) describes the folders inside each library. Copy the [example](_shared/paths.example.toml) to `_shared/paths.local.toml` and set the **parent directories** once per machine. This file is ignored by Git. Use absolute paths with forward slashes, including for UNC shares.
+
+| Local key under `[roots]` | Environment override | Used for |
+| --- | --- | --- |
+| `collection` | `GALGAME_COLLECTION_ROOT` | Regular collections, combined audio index and protected live saves |
+| `nukige` | `GALGAME_NUKIGE_ROOT` | Work folders without a publisher level |
+| `workspace` | `GALGAME_WORKSPACE_ROOT` | Research records and temporary extractions |
+
+A supplied destination or verified existing folder takes precedence. Only configure the roots you need. An empty environment override fails explicitly. For a single staging job, pass its destination directly instead of changing a root. An explicit staging location never changes the configured live-save location.
+
+```powershell
+python -B _shared/paths.py collection.partial
+python -B _shared/paths.py '@skill:galgame-audio-organizer'
+python -B _shared/paths.py '@skills/_shared/collection-layout.md'
+$library = python -B _shared/paths.py collection.complete
+python -B _shared/paths.py pcGamePathTemplate --base "$library" --field publisher=SMEE
+```
+
+The last command leaves the release date and title as fields for the organizer. Use `--base` for the parent of a relative template. A fully specified destination goes directly to the receiving skill. Resolution prints a UTF-8 path without creating it. To check an absolute target against the configured live saves, run `python -B _shared/paths.py --check-target "$library"`. The check rejects the save folder, its ancestors and its contents. It cannot identify unconfigured save locations.
+
+[Reference conventions](AGENTS.md#resolving-references) use `SKILL_ROOT` for a skill's own files and `SKILLS_ROOT` for the whole tree. `@skill:` and `@skills/` are resolved by [paths.py](_shared/paths.py), independently of the caller's working directory.
+
+Edit [collection-layout.toml](_shared/collection-layout.toml) for shared path changes. Add or remove the matching description row in the layout document when keys change. Run `python -B _shared/paths.py --sync` to refresh the path columns, then check the examples and run verification.
+
 ## Script entry points
 
-Use Python 3.10+ for the offline builder and audits. Backup requires Windows, Python 3.12+ and RAR 5+. Browser tools use uv, Playwright and installed Chrome. Login storage requires Windows.
+Use Python 3.11+ for the offline builder and audits. Backup requires Windows, Python 3.12+ and RAR 5+. Browser tools use uv, Playwright and installed Chrome. Login storage requires Windows.
 
 | Operation | Entry point | Instructions |
 | --- | --- | --- |
@@ -117,6 +143,8 @@ The [login implementation reference](login/site-logins.md#実装の構成) maps 
 Run from `skills/`. For the backup round trip, make `Rar.exe` available on PATH or set `$env:RAR_EXE` for this terminal.
 
 ```powershell
+python -B _shared/check_layout.py
+python -B -m unittest discover -s _shared/tests
 python -B -m unittest discover -s audio/galgame-audio-organizer/tests
 python -B -m unittest discover -s backup/galgame-collection-backup/tests
 uv run --no-project --with playwright python -B -m unittest discover -s audio/galgame-audio-index/tests

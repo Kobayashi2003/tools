@@ -7,7 +7,7 @@ description: ギャルゲーの公式BONUSを収集する。公式WEB音声の�
 
 ## 入力
 
-- `destinations` — BONUSの用途別保存先。`bonus.byPurpose`（用途別）、`bonus.movies`（単独映像）、`bonus.flyers`（フライヤー）、`bonus.shopExtras`（店舗特典）、`mixedContent`（複合特典）のうち対象だけを渡す。値は絶対ディレクトリ、`{purpose}` を含む絶対パスのテンプレート、または `deferred`。[保存先の共通ルール](../../AGENTS.md#destination-parameters) を項目ごとに適用する。
+- `destinations` — BONUSの用途別保存先。`bonus.byPurpose`（用途別）、`bonus.movies`（単独映像）、`bonus.flyers`（フライヤー）、`bonus.shopExtras`（店舗特典）、`mixedContent`（複合特典）のうち対象だけを渡す。値は絶対ディレクトリ、`{purpose}` を含む絶対パスのテンプレート、または `deferred`。保存先の共通ルール（`@skills/AGENTS.md#destination-parameters`）を項目ごとに適用する。
 
 ## 対象
 
@@ -24,21 +24,21 @@ description: ギャルゲーの公式BONUSを収集する。公式WEB音声の�
 
 1. **作品と版の特定。** メーカー、正式日本語名、版、公式URL、既存ファイルを照合する。公式情報だけで版を特定できないときはVNDBのRelease情報で補う。
 2. **公式ページをまとめて確認。** 製品、特典、download、special、banner、movie、character、サポート、更新履歴のうち対象の資料に関係するページと必要なJSを確認する。終了企画や旧版もたどり、確認したページはBONUS・音声・パッチの共通の出典として使う。有料・会員・購入者限定品は配布条件と所持状況を記録する。
-3. **旧サイトの確認。** 元ページや配布リンクが閉鎖・欠落している場合は、[Wayback Machineでページと配布ファイルを確認](../references/wayback.md) する。
+3. **旧サイトの確認。** 元ページや配布リンクが閉鎖・欠落している場合は、Wayback Machineでページと配布ファイルを確認（`@skills/archive/references/wayback.md`）する。
 
-ページごとに対象版と配布物一覧を残す。リンク先の実ファイルをサイズ・差分ごとに照合し、ページのみ確認、ファイル未取得、取得済み、配置済みを分けて[再開位置](../../_shared/investigation-progress.md) を記録する。
+ページごとに対象版と配布物一覧を残す。リンク先の実ファイルをサイズ・差分ごとに照合し、ページのみ確認、ファイル未取得、取得済み、配置済みを分けて再開位置（`@skills/_shared/investigation-progress.md`）を記録する。
 
 ## 取得・検証する
 
 - 現行の公式配布を優先する。WEB音声は取得が対象で、音声側の保存先が確定済みか先行取得の指定がある場合だけ仮保存する。公式動画は埋め込みURL、公式チャンネル、参加レーベル・歌手の公式公開を照合し、利用可能な高品質の映像・音声を原則無変換で取得する。動画取得や転送の切り分けには [ダウンロードと検証](references/download.md) を使う。
-- 保留中の資料は [先行取得の条件](../../AGENTS.md#destination-parameters) に従う。
+- 保留中の資料は先行取得の条件（`@skills/AGENTS.md#destination-parameters`）に従う。
 - 指定の作業領域に仮保存し、形式・容量・完全性を確認する。ZIPはCRC、動画は長さと音声・映像トラックを照合する。インストーラーは実行しない。
 
 ## BONUSを配置する
 
 - `destinations` から資料の種類に合うパスを使い、テンプレートには確認済みの用途を当てはめる。元ファイル名を基本とし、識別に必要な階層を保つ。既存のOP・EDは現在の配置を維持する。
 - 特典は内容を確認し、音声を主体とする商品と、独立した内容を含む複合セットを区別する。複合セットは一式を保ち、指定の複合特典保存先を使うか、取得済み資料を後続工程に渡す。
-- 既存ファイルを保持し、配置後にSHA-256を照合する。展開内容を整理した原本は [元圧縮ファイルの共通ルール](../../AGENTS.md#original-release-archives) に従って保管する。引き継ぎが必要なファイルは受け渡しまで保持し、作業済みの仮ファイルを片付ける。
+- 既存ファイルを保持し、配置後にSHA-256を照合する。展開内容を整理した原本は 元圧縮ファイルの共通ルール（`@skills/AGENTS.md#original-release-archives`）に従って保管する。引き継ぎが必要なファイルは受け渡しまで保持し、作業済みの仮ファイルを片付ける。
 
 ## 引き継ぎと報告
 

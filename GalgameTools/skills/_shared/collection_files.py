@@ -1,18 +1,9 @@
-"""Read the collection layout and recognize named audio placeholders."""
-from pathlib import Path
+"""Recognize named audio placeholders."""
 import re
 
 IMAGES = "jpg jpeg png webp bmp tif tiff avif gif jxl".split()
 PRODUCT = re.compile(r'^(?:(?:#{1,2}|-{1,2}) +)?(?:\[[0-9X]{6}\]|「)', re.I)
 PREFIX = re.compile(r'^(?:#{1,2}|-{1,2}) +')
-
-
-def layout_paths(source=Path(__file__).with_name('collection-layout.md')):
-    """Read the variable and path columns of a collection or index layout table."""
-    pairs = re.findall(r'^\|[^|]*\| `([\w.]+)` \| `([^`]+)`', source.read_text('utf8'), re.M)
-    if len(dict(pairs)) != len(pairs):
-        raise ValueError(f'Duplicate path in {source}')
-    return dict(pairs)
 
 
 def marker_kind(path, size):

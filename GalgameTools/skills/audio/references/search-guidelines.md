@@ -1,6 +1,6 @@
 # 音声商品の検索
 
-[対象工程のサイト一覧](../review-sites.json) と依頼範囲に従う。以下は検索方法であり、調査先を追加・除外する条件ではない。[サイト表示](../../_shared/site-access.md) と [調査記録](../../_shared/investigation-progress.md) を各検索に適用する。
+対象工程のサイト一覧（`@skills/audio/review-sites.json`）と依頼範囲に従う。以下は検索方法であり、調査先を追加・除外する条件ではない。サイト表示（`@skills/_shared/site-access.md`）と調査記録（`@skills/_shared/investigation-progress.md`）を各検索に適用する。
 
 ## 検索語と候補
 

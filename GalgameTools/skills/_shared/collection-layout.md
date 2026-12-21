@@ -1,20 +1,24 @@
 # コレクションの分類と共通配置
 
-Iドライブの通常整理で使う分類ごとのパス変数、パス、相対パスの基準を示す。利用者指定と確認済みの既存配置を優先する。
+通常整理と抜きゲー整理の保存先を定義する。利用者指定と確認済みの既存配置を優先する。
 
-## Iドライブの通常整理
+パスの定義は [collection-layout.toml](collection-layout.toml) で管理し、基準の `roots.*` は [ローカル設定](paths.example.toml) または環境変数から取得する。表の分類と用途はこの文書で管理する。`skills/` で `python -B _shared/paths.py --sync` を実行すると既存行のパスとルート名が更新される。
+
+## 通常整理
 
 - 整理先の指定がない場合は、部分整理と完全整理の両方で既存メーカーと対象の発売版を確認する。対象版の既存フォルダを優先し、メーカーがどちらにもなければ部分整理を使う。候補が両方にあり対象版でも決められない場合は利用者に確認する。
 - 音声はメーカー整理先から `audio.main`、`audio.other` の該当する下位分類、`mixedContent` を解決する。マーカーは対応する音声分類に置く。BONUSは確認済みのゲームフォルダから該当する `bonus.*` を解決する。
 - パッチは対応版のゲームフォルダを基準にする。修正の配布形態が未確定なら `patch.update` と `patch.updatePackage` を、番号の要否が未確定なら該当種別の単独用と番号付きを渡す。全CGセーブは `fullSavePathTemplate` の基準となるゲームフォルダを確定し、`{archiveName}` はそのまま渡す。
-- 音声索引はメーカー別なら既存のメーカー整理先に1メーカー1ページで作る。完全整理・部分整理の統合索引は、別指定がなければ `audioIndex.combinedRoot` を使い、既存HTMLとJSONの名前・タイトルを保持する。索引内部の配置は [索引ファイルと画像の相対配置](../audio/galgame-audio-index/references/audio-index-layout.md) を使う。
+- 音声索引はメーカー別なら既存のメーカー整理先に1メーカー1ページで作る。完全整理・部分整理の統合索引は、別指定がなければ `audioIndex.root` を使い、既存HTMLとJSONの名前・タイトルを保持する。索引内部の配置は索引ファイルと画像の相対配置（`@skills/audio/galgame-audio-index/references/audio-index-layout.md`）を使う。
 
 ## ファイルツリーの例
 
-Iドライブの既存配置を基にした例。波括弧の部分は対象に合わせて置き換え、該当する内容があるフォルダだけを使う。
+通常整理・抜きゲー整理・作業領域の例。波括弧の部分は対象に合わせて置き換え、該当する内容があるフォルダだけを使う。
 
 ```text
-I:/
+${roots.collection}/
+├── セーブデータ/  （保護対象）
+├── 音声索引/
 ├── コレクション - ギャルゲー - 部分整理/
 └── コレクション - ギャルゲー - 完全整理/
     └── {publisher}/
@@ -42,6 +46,15 @@ I:/
         │   └── WEBドラマ/
         ├── 3. 複合コンテンツ/
         └── 4. 画集・設定資料集/
+
+${roots.nukige}/
+└── コレクション - ギャルゲー - 抜きゲー/
+    └── [{publisher}][{releaseDateYYMMDD}] {title}/
+        ├── ALBUM/
+        └── SPECIAL/
+
+${roots.workspace}/
+└── 游戏收藏整理记录/
 ```
 
 ## 分類
@@ -50,17 +63,21 @@ I:/
 
 | 分類 | パス変数 | パス・テンプレート | パスの基準 | 用途・条件・説明 |
 | --- | --- | --- | --- | --- |
-| 部分整理 | `collectionRootNames.partial` | `コレクション - ギャルゲー - 部分整理` | `I:/` | 部分整理用 |
-| 完全整理 | `collectionRootNames.complete` | `コレクション - ギャルゲー - 完全整理` | `I:/` | 完全整理用 |
-| 統合音声索引の出力先 | `audioIndex.combinedRoot` | `I:/音声索引` | 絶対パス | 完全整理・部分整理の統合索引 |
-| 作業記録・ログ・仮展開 | `workingArea.directoryName` | `游戏收藏整理记录` | 指定された作業場所 | 作業記録・ログ・仮展開の保存先 |
+| 部分整理 | `collection.partial` | `コレクション - ギャルゲー - 部分整理` | `roots.collection` | 部分整理用 |
+| 完全整理 | `collection.complete` | `コレクション - ギャルゲー - 完全整理` | `roots.collection` | 完全整理用 |
+| 抜きゲー | `collection.nukige` | `コレクション - ギャルゲー - 抜きゲー` | `roots.nukige` | 作業途中の指定先を優先 |
+| 統合音声索引の出力先 | `audioIndex.root` | `音声索引` | `roots.collection` | 完全整理・部分整理の統合索引 |
+| 作業記録・ログ・仮展開 | `workspace.archive` | `游戏收藏整理记录` | `roots.workspace` | 作業記録・ログ・仮展開の保存先 |
 | 整理済みの元圧縮ファイル | `workingArea.processedArchives` | `処理済みアーカイブ` | 元圧縮ファイルがあった入力元フォルダ | 配置・検証済みの元圧縮ファイルの保管先 |
-| 保護するプレイ用セーブ | `protectedSaveRoots` | `I:/セーブデータ` | 絶対パス | 整理対象から外す |
+| 保護するプレイ用セーブ | `save.live` | `セーブデータ` | `roots.collection` | 整理対象から外す |
 
 ### メーカーと作品の分類
 
 | 分類 | パス変数 | パス・テンプレート | パスの基準 | 用途・条件・説明 |
 | --- | --- | --- | --- | --- |
+| 抜きゲーの作品 | `nukige.game` | `[{publisher}][{releaseDateYYMMDD}] {title}` | 抜きゲーのルート | メーカー階層なし。命名は下記PCゲームと共通 |
+| 抜きゲーの音声 | `nukige.audio` | `ALBUM` | 対応ゲームフォルダ | 通常整理の音声下位分類もここに集約 |
+| 抜きゲーの複合特典 | `nukige.mixed` | `SPECIAL` | 対応ゲームフォルダ | 一式を保持 |
 | メーカー | `publisherPath` | `{publisher}` | コレクションのルート | `{publisher}` はメーカーの原名。 |
 | PCゲーム | `pcGamePathTemplate` | `{publisher}/1. ゲーム - PC/[{releaseDateYYMMDD}] {title}` | コレクションのルート | `{publisher}` はメーカーの原名、`{releaseDateYYMMDD}` は6桁の発売日、`{title}` は作品名。対応版の既存フォルダを優先する。 |
 | アルバム・OST・ドラマ・ASMR・付属ボイス・番組や出演者トークのCD | `audio.main` | `2. 音声` | メーカーの整理先 | — |
