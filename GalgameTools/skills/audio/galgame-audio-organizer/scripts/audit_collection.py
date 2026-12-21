@@ -9,10 +9,10 @@ import stat
 import sys
 import unicodedata
 
-SKILLS_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "_shared" / "paths.py").is_file())
+SKILLS_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "_shared" / "scripts" / "paths.py").is_file())
 sys.path.insert(0, str(SKILLS_ROOT))
-from _shared.paths import layout_paths
-from _shared.collection_files import IMAGES, PREFIX, PRODUCT, marker_kind
+from _shared.scripts.paths import layout_paths
+from _shared.scripts.collection_files import IMAGES, PREFIX, PRODUCT, marker_kind
 
 AUDIO = set("wav flac mp3 ape tak m4a wma ogg opus aac alac aiff wv tta dsf dff".split())
 CONTAINERS = set("zip rar 7z iso mdf img bin nrg chd mp4 mkv webm avi wmv".split())

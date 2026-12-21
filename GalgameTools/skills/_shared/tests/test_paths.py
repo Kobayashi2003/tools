@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from _shared.paths import Paths, SHARED, SKILLS_ROOT, resource, split_template
+from _shared.scripts.paths import Paths, SHARED, SKILLS_ROOT, resource, split_template
 
 
 class PathTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class PathTests(unittest.TestCase):
         sandbox = tempfile.TemporaryDirectory()
         self.addCleanup(sandbox.cleanup)
         self.base = Path(sandbox.name).resolve()
-        self.config = self.base / "paths.local.toml"
+        self.config = self.base / "paths.toml"
         self.paths = Paths(self.config, {})
 
     def test_config_and_environment(self):
@@ -67,7 +67,7 @@ class PathTests(unittest.TestCase):
         self.assertEqual(self.paths.resolve("collection.nukige").parent, Path("//server/share/日本語"))
 
     def test_resources(self):
-        self.assertEqual(resource("@skills/_shared/collection-layout.toml"), SHARED / "collection-layout.toml")
+        self.assertEqual(resource("@skills/_shared/layout/collection-layout.toml"), SHARED / "layout" / "collection-layout.toml")
         self.assertEqual(resource("@skill:login-kf#section"), SKILLS_ROOT / "login/login-kf/SKILL.md")
         with self.assertRaises(ValueError):
             resource("@skills/../README.md")
@@ -82,7 +82,7 @@ class PathTests(unittest.TestCase):
     def test_cli_from_another_directory(self):
         root = self.base / "整理记录 音声"
         env = dict(os.environ, GALGAME_WORKSPACE_ROOT=str(root), PYTHONIOENCODING="cp932")
-        result = subprocess.check_output([sys.executable, "-B", str(SHARED / "paths.py"), "workspace.archive"],
+        result = subprocess.check_output([sys.executable, "-B", str(SHARED / "scripts" / "paths.py"), "workspace.archive"],
                                          cwd=self.base, env=env, encoding="utf8")
         self.assertEqual(Path(result.strip()).parent, root)
         self.assertFalse(root.exists())

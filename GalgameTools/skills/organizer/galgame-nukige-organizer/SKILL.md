@@ -5,12 +5,12 @@ description: 抜きゲーの作品別フォルダを整理する。整理途中�
 
 # 抜きゲーコレクションの整理
 
-調査記録（`@skills/_shared/investigation-progress.md`）は対象ゲームごとに残す。ローカル限定の依頼では外部調査を行わない。
+調査記録（`@skills/_shared/references/investigation-progress.md`）は対象ゲームごとに残す。ローカル限定の依頼では外部調査を行わない。
 
 ## 作品と保存先
 
-- 指定のルートを使う。未指定時は `collection.nukige`。整理途中の指定先から別ルートへ移さない。メーカー階層を設けず、ルート直下の対応版を確認する。新規は `nukige.game`。作品フォルダを基準に `nukige.audio` と `nukige.mixed` を解決し、各工程にはその絶対パスを渡す。日付・版・媒体は共通の命名規則（`@skills/_shared/collection-layout.md#ゲームフォルダの命名と媒体別の配置`）に従う。
-- すべて対応する作品フォルダ内に置く。既存の分類と指定先を優先し、必要なフォルダだけ作る。未定の新分類には 保存先パラメータ（`@skills/AGENTS.md#destination-parameters`）として `deferred` を渡し、元の場所・作品・内容を報告する。本体・BONUS・パッチ・セーブはゲームフォルダ基準の相対配置（`@skills/_shared/collection-layout.md#ゲームと同梱物の分類`）だけを再利用する。通常コレクションのルートやメーカー階層は補わない。
+- 指定のルートを使う。未指定時は `collection.nukige`。整理途中の指定先から別ルートへ移さない。メーカー階層を設けず、ルート直下の対応版を確認する。新規は `nukige.game`。作品フォルダを基準に `nukige.audio` と `nukige.mixed` を解決し、各工程にはその絶対パスを渡す。日付・版・媒体は共通の命名規則（`@skills/_shared/layout/collection-layout.md#ゲームフォルダの命名と媒体別の配置`）に従う。
+- すべて対応する作品フォルダ内に置く。既存の分類と指定先を優先し、必要なフォルダだけ作る。未定の新分類には 保存先パラメータ（`@skills/AGENTS.md#destination-parameters`）として `deferred` を渡し、元の場所・作品・内容を報告する。本体・BONUS・パッチ・セーブはゲームフォルダ基準の相対配置（`@skills/_shared/layout/collection-layout.md#ゲームと同梱物の分類`）だけを再利用する。通常コレクションのルートやメーカー階層は補わない。
 
 ## 依頼に含まれる工程
 
@@ -28,4 +28,4 @@ description: 抜きゲーの作品別フォルダを整理する。整理途中�
 
 音声は商品・版・収録内容・ローカル所持状況と画像を確認する。未所持商品のマーカーは音声整理の共通規則に従い、音声と同じ保存先に置く。音源の入手先・販売価格・在庫の調査、音声索引の作成・同期は呼び出さず、進捗の分母にも含めない。
 
-作品別の二表（`@skills/_shared/organization-report.md`）に、追加・交換した画像マーカー、画像が見つからなかった商品、配置を保留した資料を含める。
+作品別の二表（`@skills/_shared/references/organization-report.md`）に、追加・交換した画像マーカー、画像が見つからなかった商品、配置を保留した資料を含める。

@@ -7,22 +7,22 @@
 
 ## Investigation and reporting
 
-Follow [site access](_shared/site-access.md) before online searches, including age confirmation, adult filters and sold-out listings. Track [progress and resumption](_shared/investigation-progress.md) across works and sites.
+Follow [site access](_shared/references/site-access.md) before online searches, including age confirmation, adult filters and sold-out listings. Track [progress and resumption](_shared/references/investigation-progress.md) across works and sites.
 
-Use the [reporting rules](_shared/organization-report.md) for collection jobs and standalone research. Login checks, backup operations and tool maintenance use their own results. Keep private reports, share links, passwords and generated pages outside the repository. Only the login tools may store site sessions in their ignored local folders. Keep credentials and site sessions out of progress records.
+Use the [reporting rules](_shared/references/organization-report.md) for collection jobs and standalone research. Login checks, backup operations and tool maintenance use their own results. Keep private reports, share links, passwords and generated pages outside the repository. Only the login tools may store site sessions in their ignored local folders. Keep credentials and site sessions out of progress records.
 
 ## Resolving references
 
 - `SKILL_ROOT` is the directory containing the active `SKILL.md`. Resolve its own scripts, assets and references there. Ordinary Markdown links are relative to the file containing them.
-- `SKILLS_ROOT` is the ancestor containing `_shared/paths.py`. Resolve `@skills/` references from there. Resolve `@skill:` names by the target skill's front matter. An optional `#heading` identifies a section to read. These are project conventions, not shell substitutions. Use the [resolver](README.md#path-configuration) with the full alias when locating a file.
+- `SKILLS_ROOT` is the ancestor containing `_shared/scripts/paths.py`. Resolve `@skills/` references from there. Resolve `@skill:` names by the target skill's front matter. An optional `#heading` identifies a section to read. These are project conventions, not shell substitutions. Use the [resolver](README.md#path-configuration) with the full alias when locating a file.
 - Read only the referenced instructions required for the task. A reference does not expand the user's scope.
 
 ## Targets and working area
 
-- Use the supplied destination first, then an existing folder for the verified release. Resolve remaining paths against the selected collection. Use the [regular layout](_shared/collection-layout.md#通常整理) for regular organization and the [dedicated organizer](organizer/galgame-nukige-organizer/SKILL.md#作品と保存先) for `抜きゲー`.
-- Use [the path definitions](_shared/collection-layout.toml) for defaults. For each required root, the environment overrides [local settings](_shared/paths.example.toml). Never infer a drive from the shell or a sample. If a required base is missing, defer the affected placement and report the missing key. Never write to a path with unresolved fields.
+- Use the supplied destination first, then an existing folder for the verified release. Resolve remaining paths against the selected collection. Use the [regular layout](_shared/layout/collection-layout.md#通常整理) for regular organization and the [dedicated organizer](organizer/galgame-nukige-organizer/SKILL.md#作品と保存先) for `抜きゲー`.
+- Use [the path definitions](_shared/layout/collection-layout.toml) for defaults. For each required root, the environment overrides `_shared/.local/paths.toml` ([example](_shared/layout/paths.example.toml)). Never infer a drive from the shell or a sample. If a required base is missing, defer the affected placement and report the missing key. Never write to a path with unresolved fields.
 - Check supplied paths directly. For wider lookups, use the configured Everything endpoint for the target storage (local default `127.0.0.1:8081`). Limit queries to the requested works and drives. An unavailable or stale index does not establish that files are missing.
-- Keep active gameplay saves and the [protected save paths](_shared/collection-layout.md#ルートと作業領域) outside the operation. Check for overlap even with explicit destinations. Use `--check-target` on the actual write target when `save.live` is configured and check any other known live locations separately. Use the designated working area for research notes, logs, and temporary extractions. Resolve `workspace.archive` only when a working area is needed and none was supplied.
+- Keep active gameplay saves and the [protected save paths](_shared/layout/collection-layout.md#ルートと作業領域) outside the operation. Check for overlap even with explicit destinations. Use `--check-target` on the actual write target when `save.live` is configured and check any other known live locations separately. Use the designated working area for research notes, logs, and temporary extractions. Resolve `workspace.archive` only when a working area is needed and none was supplied.
 
 ## Destination parameters
 
@@ -37,7 +37,7 @@ Apply these rules to each item in `destinations`. An explicit path or `deferred`
 ## Original release archives
 
 - Keep archives that are themselves collection items, such as official patch packages or installer volumes, with the product.
-- Retain outer distribution archives by default. After extraction, final placement, and verification, store them together under `workingArea.processedArchives` in the [collection path table](_shared/collection-layout.md#ルートと作業領域). Follow the user's instructions for a different destination or deletion.
+- Retain outer distribution archives by default. After extraction, final placement, and verification, store them together under `workingArea.processedArchives` in the [collection path table](_shared/layout/collection-layout.md#ルートと作業領域). Follow the user's instructions for a different destination or deletion.
 - Move all volumes of a split archive together and preserve any existing file with the same name. When moving across drives, verify the destination hashes before removing the source files. Leave unprocessed or unverified archives at their input location and skip the processed-archive folder on later intake passes.
 
 ## Distribution-group images

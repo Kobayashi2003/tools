@@ -26,7 +26,7 @@ description: ギャルゲーの公式BONUSを収集する。公式WEB音声の�
 2. **公式ページをまとめて確認。** 製品、特典、download、special、banner、movie、character、サポート、更新履歴のうち対象の資料に関係するページと必要なJSを確認する。終了企画や旧版もたどり、確認したページはBONUS・音声・パッチの共通の出典として使う。有料・会員・購入者限定品は配布条件と所持状況を記録する。
 3. **旧サイトの確認。** 元ページや配布リンクが閉鎖・欠落している場合は、Wayback Machineでページと配布ファイルを確認（`@skills/archive/references/wayback.md`）する。
 
-ページごとに対象版と配布物一覧を残す。リンク先の実ファイルをサイズ・差分ごとに照合し、ページのみ確認、ファイル未取得、取得済み、配置済みを分けて再開位置（`@skills/_shared/investigation-progress.md`）を記録する。
+ページごとに対象版と配布物一覧を残す。リンク先の実ファイルをサイズ・差分ごとに照合し、ページのみ確認、ファイル未取得、取得済み、配置済みを分けて再開位置（`@skills/_shared/references/investigation-progress.md`）を記録する。
 
 ## 取得・検証する
 

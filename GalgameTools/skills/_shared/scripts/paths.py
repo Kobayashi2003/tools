@@ -6,7 +6,8 @@ import re
 import sys
 import tomllib
 
-SHARED = Path(__file__).resolve().parent
+SHARED = Path(__file__).resolve().parent.parent
+LAYOUT = SHARED / "layout"
 SKILLS_ROOT = SHARED.parent
 ROOTS = ("collection", "nukige", "workspace")
 ROOT_PREFIX = re.compile(r"^\$\{roots\.(\w+)\}/")
@@ -38,7 +39,7 @@ def split_template(value):
 
 
 def layout_paths():
-    with (SHARED / "collection-layout.toml").open("rb") as stream:
+    with (LAYOUT / "collection-layout.toml").open("rb") as stream:
         entries = tomllib.load(stream)["paths"]
     for value in entries.values():
         split_template(value)
@@ -79,7 +80,7 @@ def resource(alias, skills=None):
 
 
 class Paths:
-    def __init__(self, config=SHARED / "paths.local.toml", env=None):
+    def __init__(self, config=SHARED / ".local" / "paths.toml", env=None):
         self.config = config
         self.env = os.environ if env is None else env
 
@@ -137,20 +138,14 @@ def main():
     parser.add_argument("--base", type=Path)
     parser.add_argument("--field", action="append", default=[], metavar="NAME=VALUE")
     parser.add_argument("--check-target", type=Path, help="Check an absolute destination against save.live")
-    parser.add_argument("--sync", action="store_true", help="Update collection layout tables")
     args = parser.parse_args()
     try:
         if args.check_target:
-            if args.key or args.base or args.field or args.sync:
+            if args.key or args.base or args.field:
                 parser.error("--check-target takes only a destination")
             print(paths.check_target(args.check_target))
-        elif args.sync:
-            if args.key or args.base or args.field:
-                parser.error("--sync takes no path arguments")
-            from check_layout import sync_tables
-            sync_tables(write=True)
         elif not args.key:
-            parser.error("supply a key or --sync")
+            parser.error("supply a key or --check-target")
         elif args.key.startswith(("@", "roots.")):
             if args.field or args.base:
                 parser.error("--base and --field apply only to layout keys")

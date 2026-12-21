@@ -2,7 +2,7 @@
 
 通常整理と抜きゲー整理の保存先を定義する。利用者指定と確認済みの既存配置を優先する。
 
-パスの定義は [collection-layout.toml](collection-layout.toml) で管理し、基準の `roots.*` は [ローカル設定](paths.example.toml) または環境変数から取得する。表の分類と用途はこの文書で管理する。`skills/` で `python -B _shared/paths.py --sync` を実行すると既存行のパスとルート名が更新される。
+パスの定義は [collection-layout.toml](collection-layout.toml) で管理し、基準の `roots.*` は環境変数を優先し、未設定時は `SKILLS_ROOT` 内の `_shared/.local/paths.toml`（[設定例](paths.example.toml)）から取得する。表の分類と用途はこの文書で管理する。`skills/` で `python -B _shared/scripts/check_layout.py --sync` を実行すると既存行のパスとルート名が更新される。
 
 ## 通常整理
 

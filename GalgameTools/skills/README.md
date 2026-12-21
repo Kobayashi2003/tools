@@ -81,22 +81,29 @@ For one operation, open the relevant skill below. The last column lists the skil
 
 ## Shared rules
 
+Under `_shared/`, `layout/` defines collection paths, `references/` holds cross-skill rules and `scripts/` provides shared Python tools. Keep machine configuration and the local age-confirmation record in `.local/`. Login sessions stay with the login tools.
+
 | Reference | Use it for |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) · [Collection layout](_shared/collection-layout.md) | Scope, destination parameters, naming and protected paths |
-| [Site access](_shared/site-access.md) · [Investigation progress](_shared/investigation-progress.md) | Check filters, record incomplete pages and resume work without repeating completed actions |
+| [AGENTS.md](AGENTS.md) · [Collection layout](_shared/layout/collection-layout.md) | Scope, destination parameters, naming and protected paths |
+| [Site access](_shared/references/site-access.md) · [Investigation progress](_shared/references/investigation-progress.md) | Check filters, record incomplete pages and resume work without repeating completed actions |
 | [Audio searches](audio/references/search-guidelines.md) · [Edition comparison](audio/galgame-audio-release-review/references/edition-comparison.md) | Discover products independently of existing markers and establish which recordings match |
 | [Patch scope](archive/galgame-patch-archive/references/classification.md) · [Package naming](archive/galgame-patch-archive/references/naming.md) | Decide what to collect and how to keep independent packages |
-| [Organization report](_shared/organization-report.md) | Per-work collection and audio checklists, site coverage and outstanding items |
+| [Organization report](_shared/references/organization-report.md) | Per-work collection and audio checklists, site coverage and outstanding items |
 | [Audio sites](audio/review-sites.json) · [Index schema](audio/galgame-audio-index/references/index-data.md#調査先と表示) | Required sites by phase and evidence for each result |
-| [KF resources](_shared/kf-resources.md) | Post access, KFB accounting and share verification |
+| [KF resources](_shared/references/kf-resources.md) | Post access, KFB accounting and share verification |
 | [Wayback Machine](archive/references/wayback.md) · [Official downloads](archive/galgame-official-archive/references/download.md) | Recovering historical pages and verifying files |
 
 **Coverage rule.** Check every site in scope. Only a complete GGBases search with suitable links or a verified Seiya save can end a search before its fallback. If both sites were requested, check both. Record blocked sites as incomplete.
 
 ## Path configuration
 
-Run these examples from `skills/`. The [layout](_shared/collection-layout.md) describes the folders inside each library. Copy the [example](_shared/paths.example.toml) to `_shared/paths.local.toml` and set the **parent directories** once per machine. This file is ignored by Git. Use absolute paths with forward slashes, including for UNC shares.
+Run commands from `skills/` with Python 3.11 or later. The [layout](_shared/layout/collection-layout.md) defines the folders beneath your local roots. Use absolute parent directories with forward slashes, including for UNC shares.
+
+Git ignores both the current and previous local configuration files. Create `_shared/.local/` if needed, then follow the applicable step.
+
+- **New installation** — Copy the [example](_shared/layout/paths.example.toml) to `_shared/.local/paths.toml` and fill in the required roots. Environment-only setups can skip this file.
+- **Upgrade** — Move `_shared/paths.local.toml` to `_shared/.local/paths.toml`. If the destination already exists, compare the values before making changes.
 
 | Local key under `[roots]` | Environment override | Used for |
 | --- | --- | --- |
@@ -107,18 +114,18 @@ Run these examples from `skills/`. The [layout](_shared/collection-layout.md) de
 A supplied destination or verified existing folder takes precedence. Only configure the roots you need. An empty environment override fails explicitly. For a single staging job, pass its destination directly instead of changing a root. An explicit staging location never changes the configured live-save location.
 
 ```powershell
-python -B _shared/paths.py collection.partial
-python -B _shared/paths.py '@skill:galgame-audio-organizer'
-python -B _shared/paths.py '@skills/_shared/collection-layout.md'
-$library = python -B _shared/paths.py collection.complete
-python -B _shared/paths.py pcGamePathTemplate --base "$library" --field publisher=SMEE
+python -B _shared/scripts/paths.py collection.partial
+python -B _shared/scripts/paths.py '@skill:galgame-audio-organizer'
+python -B _shared/scripts/paths.py '@skills/_shared/layout/collection-layout.md'
+$library = python -B _shared/scripts/paths.py collection.complete
+python -B _shared/scripts/paths.py pcGamePathTemplate --base "$library" --field publisher=SMEE
 ```
 
-The last command leaves the release date and title as fields for the organizer. Use `--base` for the parent of a relative template. A fully specified destination goes directly to the receiving skill. Resolution prints a UTF-8 path without creating it. To check an absolute target against the configured live saves, run `python -B _shared/paths.py --check-target "$library"`. The check rejects the save folder, its ancestors and its contents. It cannot identify unconfigured save locations.
+The last command leaves the release date and title as fields for the organizer. Use `--base` for the parent of a relative template. A fully specified destination goes directly to the receiving skill. Resolution prints a UTF-8 path without creating it. To check an absolute target against the configured live saves, run `python -B _shared/scripts/paths.py --check-target "$library"`. The check rejects the save folder, its ancestors and its contents. It cannot identify unconfigured save locations.
 
-[Reference conventions](AGENTS.md#resolving-references) use `SKILL_ROOT` for a skill's own files and `SKILLS_ROOT` for the whole tree. `@skill:` and `@skills/` are resolved by [paths.py](_shared/paths.py), independently of the caller's working directory.
+[Reference conventions](AGENTS.md#resolving-references) use `SKILL_ROOT` for a skill's own files and `SKILLS_ROOT` for the whole tree. `@skill:` and `@skills/` are resolved by [paths.py](_shared/scripts/paths.py), independently of the caller's working directory.
 
-Edit [collection-layout.toml](_shared/collection-layout.toml) for shared path changes. Add or remove the matching description row in the layout document when keys change. Run `python -B _shared/paths.py --sync` to refresh the path columns, then check the examples and run verification.
+Edit [collection-layout.toml](_shared/layout/collection-layout.toml) for shared path changes. Add or remove the matching description row in the layout document when keys change. Run `python -B _shared/scripts/check_layout.py --sync` to refresh the path columns, then check the examples and run verification.
 
 ## Script entry points
 
@@ -140,10 +147,10 @@ The [login implementation reference](login/site-logins.md#実装の構成) maps 
 
 ## Verification
 
-Run from `skills/`. For the backup round trip, make `Rar.exe` available on PATH or set `$env:RAR_EXE` for this terminal.
+Run from `skills/`. The checker also supports `python -B -m _shared.scripts.check_layout`. For the backup round trip, make `Rar.exe` available on PATH or set `$env:RAR_EXE` for this terminal.
 
 ```powershell
-python -B _shared/check_layout.py
+python -B _shared/scripts/check_layout.py
 python -B -m unittest discover -s _shared/tests
 python -B -m unittest discover -s audio/galgame-audio-organizer/tests
 python -B -m unittest discover -s backup/galgame-collection-backup/tests
@@ -152,4 +159,4 @@ uv run --no-project --with playwright python -B -m unittest discover -s archive/
 uv run --no-project --with playwright python -B -m unittest discover -s login/tests
 ```
 
-The file tests use temporary collections. [Collection file rules](_shared/collection_files.py) are shared by the inventory audit and backup. Browser tests use installed Chrome with local fixtures and an isolated profile. The tests cover search pagination, blocked pages, link validation, index controls, the local refresh service and session isolation with synthetic data. They do not use collection or account data.
+The file tests use temporary collections. [Collection file rules](_shared/scripts/collection_files.py) are shared by the inventory audit and backup. Browser tests use installed Chrome with local fixtures and an isolated profile. The tests cover search pagination, blocked pages, link validation, index controls, the local refresh service and session isolation with synthetic data. They do not use collection or account data.

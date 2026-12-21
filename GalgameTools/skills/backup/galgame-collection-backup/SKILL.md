@@ -27,7 +27,7 @@ description: ギャルゲーの音声、画集、複合ディスク、未所持�
 - **保存先**　`保存先ドライブ/メーカー名/元の分類/項目名 (形式+形式).rar`。複数の保存元にある同名メーカーは保存先を共有する。メーカー名が大文字小文字だけ異なる場合や、保存名・復元時の相対パスが衝突する場合は、対象メーカーを保留する。
 - **圧縮単位**　分類直下の各フォルダを一つの項目とし、複数枚組のディスク、付属資料、BK をまとめる。書庫の最上位には項目のフォルダを残し、単独ファイルは元のファイル名を保つ。シリーズ別の中間フォルダがある場合は、圧縮前に商品の区切りを確認する。
 - **圧縮設定**　項目ごとに RAR5 書庫を一つ作成する。既定は標準圧縮、非ソリッド、リカバリレコード 5%。`--recovery` で 1～100% の範囲で指定できる。
-- **分類とパス**　共通の配置規則（`@skills/_shared/collection-layout.md#メーカーと作品の分類`）の `publisherPath`、`audio.main`、`audio.other` の各下位分類、`mixedContent`、`printMaterials` に従う。`scripts/inventory.py` はパス定義（`@skills/_shared/collection-layout.toml`）とマーカー判定（`@skills/_shared/collection_files.py`）を使う。旧記号や拡張子なしの空マーカーも原名で保存する。下位分類の階層を保存先にも残し、分類全体を一つの書庫にしない。
+- **分類とパス**　共通の配置規則（`@skills/_shared/layout/collection-layout.md#メーカーと作品の分類`）の `publisherPath`、`audio.main`、`audio.other` の各下位分類、`mixedContent`、`printMaterials` に従う。`scripts/inventory.py` はパス定義（`@skills/_shared/layout/collection-layout.toml`）とマーカー判定（`@skills/_shared/scripts/collection_files.py`）を使う。旧記号や拡張子なしの空マーカーも原名で保存する。下位分類の階層を保存先にも残し、分類全体を一つの書庫にしない。
 - **音声商品**　命名（`@skill:galgame-audio-organizer#命名`）、BK・ジャケット・盤面（`@skill:galgame-audio-organizer#bkジャケット盤面`）、未所持マーカー（`@skill:galgame-audio-organizer#未所持マーカー`）の規則を参照する。元の名称や配置は変更しない。マーカーは同じ分類の書庫と並べて原名のままコピーする。単独の PDF やディスクイメージはファイルごとに圧縮する。複数ファイルの組み合わせや単独画像の用途が不明なら、実行前に確認する。
 - **収録形式の表記**　音声、動画、ディスクイメージ、CUE、LOG、PDF などの主要な形式をファイル名に列挙する。`BK` フォルダがあれば `BK` を加える。画集や画像のみの項目には画像形式も記載する。音声に付属する画像や説明文などは形式表記から省いても、書庫には全ファイルを収録する。各ファイルのパスは台帳の `files`、形式の判定は `scripts/inventory.py` で確認できる。
 
