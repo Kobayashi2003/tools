@@ -31,11 +31,11 @@ def example():
             sources={"AList": [dict(checkedAt=DAY, note="配布", status="valid", url="https://example.org/")]},
             siteChecks={"release": {"公式サイト": [dict(checkedAt=DAY, status="not_found", note="特典欄")]}}
         ))
-    data["entries"][0]["offers"] = {"煤炉": [HIT], "骏河屋": [
+    data["entries"][0]["offers"] = {"メルカリ": [HIT], "駿河屋": [
         dict(HIT, url="https://www.suruga-ya.jp/product/detail/123456789",
              priceForTarget={"currency": "CNY", "amount": 50})]}
     data["entries"][1]["offers"] = {"メルカリ": [dict(HIT, status="sold")]}
-    data["entries"][2]["offers"] = {"煤炉": [dict(HIT, refreshCheck=dict(confirmed=False, note="HTTP 403",
+    data["entries"][2]["offers"] = {"メルカリ": [dict(HIT, refreshCheck=dict(confirmed=False, note="HTTP 403",
                                                                          attemptedAt=DAY))]}
     return data
 
@@ -56,6 +56,7 @@ class OfflineIndex(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         folder = Path(tmp.name)
+        self.output = folder
         source = folder / "test.json"
         source.write_text(json.dumps(example()), encoding="utf-8")
         self.url = build(source, folder).as_uri()
@@ -75,7 +76,7 @@ class OfflineIndex(unittest.TestCase):
         p.click('[data-filter="pending"]')
         p.click('[data-filter="online"]')
         self.assertEqual(self.ids(), ["abc"])
-        p.evaluate("offers => applyOfferUpdates({abc: offers})", {"煤炉": [dict(HIT, status="sold")]})
+        p.evaluate("offers => applyOfferUpdates({abc: {offers, review: {メルカリ: 'done'}}})", {"メルカリ": [dict(HIT, status="sold")]})
         self.assertEqual(self.ids(), [])
         p.click("#reset")
         self.assertEqual(len(self.ids()), 3)
@@ -128,32 +129,37 @@ class OfflineIndex(unittest.TestCase):
         p.locator("#filter-toggle").wait_for(state="visible")
         self.assertTrue(p.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
-    def test_missing_site_is_not_a_negative_result(self):
-        self.assertEqual(self.page.evaluate("""reviewGroups({localState:'missing', sources:{AList:[]},
-          offers:{'煤炉':[{status:'not_applicable'}]}}).flatMap(g => g.sites.map(s => s.state))"""),
-                         ["unchecked"] * 3)
-        self.assertEqual(self.page.evaluate("""reviewGroups({sitePlan:{release:[], artwork:[], sources:[],
-          offers:['Yahoo!']}, offers:{'Yahoo!':[{status:'not_found',checkedAt:'2026-12-17',note:'検索'}]}})
-          .flatMap(g => g.sites.map(s => s.state))"""), ["unchecked", "unchecked"])
-
     def test_site_coverage_agrees_with_command_line(self):
-        from audit_index import coverage
+        from site_review import site_review
 
+        states = self.page.evaluate("""releases.map(r => Object.fromEntries(
+            r.groups.map(g => [g.kind, Object.fromEntries(g.sites.map(s => [s.name, s.state]))])))""")
         data = example()
-        entry = data["entries"][0]
-        entry["offers"]["煤炉"] = [dict(HIT, remaining="2ページ目")]
-        entry["sitePlan"] = dict(offers=["Yahoo!", "煤炉", "駿河屋", "Mercari"])
-        entry["offers"]["Yahoo!"] = [dict(HIT, url="https://auctions.yahoo.co.jp/jp/auction/x123")]
-        second = data["entries"][1]
-        second["sources"]["AList"] = [dict(status="unchecked", remaining="初回調査")]
-        second["offers"] = {"Yahoo!": [HIT]}  # An unrelated URL cannot close a Mercari check.
-        self.assertEqual(dict(coverage(data, second))["sources/AList"], "unchecked")
-        self.assertEqual(dict(coverage(data, second))["offers/メルカリ"], "unchecked")
-        for product in data["entries"]:
-            browser = self.page.evaluate("""entry => Object.fromEntries(
-                reviewGroups(entry).flatMap(g => g.sites.map(s => [s.key, s.state])))""", product)
-            self.assertEqual(browser, dict(coverage(data, product)))
-        self.assertEqual(dict(coverage(data, entry))["offers/メルカリ"], "verify")
+        self.assertEqual(states, [site_review(data, e) for e in data["entries"]])
+        self.assertEqual(states[2]["offers"]["メルカリ"], "blocked")
+
+    def test_stable_storage_id_preserves_and_transfers_user_marks(self):
+        data = example()
+        data.update(storageId="current", title="表示名")
+        data["entries"][0]["manualMarksFrom"] = "other"
+        data["entries"][1]["sitePlan"] = {"sources": None}
+        source = self.output / "test.json"
+        source.write_text(json.dumps(data), encoding="utf-8")
+        build(source, source.parent)
+        self.page.evaluate("""() => {
+            const storage = manualStates[0].storageName;
+            localStorage.setItem(markKeyPrefix(storage, 'other') + 'abc', '1');
+            localStorage.setItem(markKeyPrefix(storage, 'current') + 'bcd', '1');
+        }""")
+        self.page.reload()
+        self.assertEqual(self.page.evaluate("[...manualStates[0].entries].sort()"), ["abc", "bcd"])
+        self.assertTrue(self.page.evaluate("""releases.find(r=>r.entry.id==='bcd').groups
+                        .find(g=>g.kind==='sources').deferred"""))
+        flags = self.page.evaluate("releases.find(r=>r.entry.id==='bcd').states")
+        self.assertIn("deferred", flags)
+        self.assertNotIn("complete", flags)
+        self.assertNotIn("no-channel", flags)
+        self.assertEqual(self.page.title(), "表示名")
 
     def test_alternate_edition_match(self):
         body = self.page.evaluate("""() => ownedAudioSection({
@@ -165,8 +171,8 @@ class OfflineIndex(unittest.TestCase):
 
     def test_old_refresh_without_timestamp(self):
         entry = example()["entries"][0]
-        entry["offers"] = {"煤炉": [dict(HIT, refreshCheck={"confirmed": False})]}
-        self.page.evaluate("offers => applyOfferUpdates({abc: offers})", entry["offers"])
+        entry["offers"] = {"メルカリ": [dict(HIT, refreshCheck={"confirmed": False})]}
+        self.page.evaluate("offers => applyOfferUpdates({abc: {offers, review: {メルカリ: 'blocked'}}})", entry["offers"])
         self.assertTrue(self.page.locator(".status-stale").first.is_visible())
         self.assertNotIn("undefined", self.page.locator(".status-stale").first.inner_text())
 

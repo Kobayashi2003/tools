@@ -1,61 +1,33 @@
 "use strict";
 
 // The same per-site records drive the audit, filters and detail view.
-const reviewDefaults = JSON.parse(document.getElementById("review-sites").textContent);
 const reviewLabels = { release: "商品・版", artwork: "画像", sources: "音源", offers: "店舗・中古", digitalOffers: "正規配信" };
 const reviewStates = { done: "調査済み", none: "該当なし", verify: "要確認", blocked: "確認不可", unchecked: "未調査・記録なし" };
-let pagePlan = {};
-
-function siteName(name, row) {
-  if (name === "Yahoo!" && row?.url) {
-    const market = marketFor(row.url);
-    return market?.startsWith("Yahoo!") ? market : name;
-  }
-  return displayMarket(name);
-}
 
 function hasStock(row) {
   return row.status === "available" && row.refreshCheck?.confirmed !== false;
 }
 
-function reviewState(rows) {
-  if (rows.some(r => r.status === "blocked" || r.refreshCheck?.confirmed === false)) return "blocked";
-  if (rows.some(r => r.status === "verify" || (r.status !== "unchecked" && r.remaining?.trim()))) return "verify";
-  if (!rows.length || rows.some(r => !r.checkedAt || !r.note?.trim() || r.status === "unchecked")) return "unchecked";
-  return rows.every(r => r.status === "not_found") ? "none" : "done";
-}
-
 function reviewGroups(entry) {
-  return Object.entries(reviewDefaults).map(([kind, defaults]) => {
-    const records = Object.create(null);
+  return Object.entries(entry.siteReview).map(([kind, states]) => {
     const info = kind === "release" || kind === "artwork";
     const offers = kind === "offers" || kind === "digitalOffers";
-    const input = info ? entry.siteChecks?.[kind] : entry[kind];
-    for (const [name, rows] of Object.entries(input || {})) {
-      for (const row of rows) {
-        const canonical = siteName(name, row);
-        (records[canonical] ??= []).push(row);
-      }
-    }
-    const explicit = entry.sitePlan?.[kind] ?? pagePlan[kind];
-    const legacy = offers && entry.offerReviewScope ? entry.offerReviewScope[kind] || [] : undefined;
-    const deferred = kind === "sources" && isSourceReviewDeferred(entry);
-    const required = explicit ?? legacy ?? (deferred || entry.localState === "archived" ? [] : defaults);
-    const names = [...new Set(required.flatMap(n => n === "Yahoo!" && kind === "offers"
-      ? ["Yahoo!オークション", "Yahoo!フリマ"] : [displayMarket(n)]))];
+    const records = (info ? entry.siteChecks?.[kind] : entry[kind]) ?? {};
+    const names = Object.keys(states ?? {});
     const sites = names.map(name => {
-      const rows = (records[name] || []).filter(row => row.status !== "not_applicable");
-      const state = reviewState(rows);
+      const rows = (Object.hasOwn(records, name) ? records[name] : []).filter(row => row.status !== "not_applicable");
+      const state = states[name];
       return { name, rows, state, key: kind + "/" + name, done: ["done", "none"].includes(state) };
     });
     const complete = sites.filter(s => s.done).length;
-    return { kind, label: reviewLabels[kind], info, offers, sites, names, complete, records, deferred: deferred && !explicit };
+    return { kind, label: reviewLabels[kind], info, offers, sites, names, complete, records, deferred: states === null };
   });
 }
 
 function inSiteScope(info, site, state) {
   if (!site && !state) return true;
-  if (!site && state === "done") return info.sites.length > 0 && !info.gaps;
+  if (!site && state === "done") return info.states.includes("complete");
+  if (!site && state === "open" && info.states.includes("deferred")) return true;
   return info.sites.some(s => (!site || s.key === site) && (!state ||
     (state === "open" ? !s.done : state === "done" ? s.done : s.state === state)));
 }
@@ -98,7 +70,7 @@ function reviewSummary(info) {
       for (const [name, rows] of Object.entries(group.records)) {
         if (group.names.includes(name)) continue;
         for (const row of rows) {
-          const old = element("div", [displayMarket(name), "対象外の記録", row.checkedAt].filter(Boolean).join("　"), "note");
+          const old = element("div", [name, "対象外の記録", row.checkedAt].filter(Boolean).join("　"), "note");
           if (row.note) old.append(researchNote(row.note));
           if (row.url) old.append(" ", webLink(row.url, "確認先"));
           details.append(old);

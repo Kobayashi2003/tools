@@ -14,6 +14,7 @@ from unicodedata import normalize
 from urllib.parse import urlsplit
 
 from build_index import build, refresh_key
+from site_review import group_review
 from index_layout import DEFAULT_PORT, combined_index_scope, relative_path
 from offer_check import apply_check, browser_checks, yen
 from offer_links import listing, offer_targets
@@ -144,7 +145,7 @@ class RefreshServer(ThreadingHTTPServer):
         data = json.loads(before)
         if self.source_for(refresh_scope(data)) != source:
             raise ValueError("Index scope changed during refresh")
-        updates, outcomes = {}, {}
+        changed_entries, outcomes = {}, {}
         skipped = 0
         entries_by_id = {entry["id"]: entry for entry in data["entries"]}
         for entry_id, selected in targets.items():
@@ -177,7 +178,9 @@ class RefreshServer(ThreadingHTTPServer):
                         }
                     row.clear()
                     row.update(current)
-                    updates[entry_id] = entry["offers"]
+                    changed_entries[entry_id] = entry
+        updates = {key: {"offers": entry["offers"], "review": group_review(data, entry, "offers")}
+                   for key, entry in changed_entries.items()}
         if updates:
             self.publish(source, before, data)
         return updates, list(outcomes.values()), skipped
@@ -239,7 +242,7 @@ class RefreshHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
         if self.valid_host() and path == "/health":
-            return self.reply({"service": "audio-index-offers", "version": 3})
+            return self.reply({"service": "audio-index-offers", "version": 4})
         if not self.authorized():
             return self.reply({}, 403)
         match = JOB_PATH.fullmatch(path)

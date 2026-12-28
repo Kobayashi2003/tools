@@ -95,7 +95,7 @@ class RefreshReport(unittest.TestCase):
         data = {"company": "Sample", "title": self.title, "checkedAt": "2026-12-06",
                 "combined": True, "refreshEnabled": True,
                 "entries": [{"id": "fixture", "company": "Sample", "title": "Fixture", "work": "Sample",
-                             "category": "广播剧", "localState": "missing", "offers": {"Yahoo!": [old]}}]}
+                             "category": "广播剧", "localState": "missing", "offers": {"Yahoo!オークション": [old]}}]}
         self.source.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         build(self.source, self.folder)
         return self.select()
@@ -107,8 +107,8 @@ class RefreshReport(unittest.TestCase):
         source, targets = self.prepare(old)
         updated, outcomes, skipped = self.server.merge(source, targets, {AUCTION: check})
         self.assertEqual(skipped, 0)
-        saved = json.loads(source.read_bytes())["entries"][0]["offers"]["Yahoo!"][0]
-        self.assertEqual(saved, updated["fixture"]["Yahoo!"][0])
+        saved = json.loads(source.read_bytes())["entries"][0]["offers"]["Yahoo!オークション"][0]
+        self.assertEqual(saved, updated["fixture"]["offers"]["Yahoo!オークション"][0])
         return saved, outcomes[0]
 
     def test_refresh_reports_changes_in_value_only(self):
@@ -140,7 +140,8 @@ class RefreshReport(unittest.TestCase):
 
         source, targets = self.select()
         updated, _, _ = self.server.merge(source, targets, {AUCTION: Check("Access blocked", access_limited=True)})
-        stored = updated["fixture"]["Yahoo!"][0]
+        self.assertEqual(updated["fixture"]["review"]["Yahoo!オークション"], "blocked")
+        stored = updated["fixture"]["offers"]["Yahoo!オークション"][0]
         self.assertEqual(stored["note"], result.note)
         self.assertEqual(stored["checkedAt"], saved["checkedAt"])
         self.assertEqual(stored["status"], "available")
@@ -157,7 +158,7 @@ class RefreshReport(unittest.TestCase):
             self.assertEqual(source, custom)
             server.merge(source, targets, {AUCTION: Check("Fixture", "sold")})
             self.assertEqual(self.source.read_bytes(), original)
-            self.assertEqual(json.loads(custom.read_bytes())["entries"][0]["offers"]["Yahoo!"][0]["status"], "sold")
+            self.assertEqual(json.loads(custom.read_bytes())["entries"][0]["offers"]["Yahoo!オークション"][0]["status"], "sold")
         with self.assertRaisesRegex(ValueError, "Duplicate index source"):
             RefreshServer(self.folder, 0, [self.source, custom])
 
@@ -178,22 +179,22 @@ class RefreshReport(unittest.TestCase):
         source, _ = self.prepare(old)
         data = json.loads(source.read_bytes())
         rows = data["entries"][0]["offers"]
-        rows["Yahoo!オークション"] = [dict(old, note="別の調査")]
-        rows["Yahoo!"].append(dict(old, status="not_applicable"))
+        rows["Yahoo!オークション"].append(dict(old, note="別の調査"))
+        rows["Yahoo!オークション"].append(dict(old, status="not_applicable"))
         source.write_text(json.dumps(data), encoding="utf-8")
         source, targets = self.select()
         updated, outcomes, skipped = self.server.merge(source, targets, {AUCTION: Check("Fixture", "sold")})
         self.assertEqual((len(outcomes), skipped), (1, 0))
-        self.assertEqual(updated["fixture"]["Yahoo!"][0]["status"], "sold")
-        self.assertEqual(updated["fixture"]["Yahoo!"][1]["status"], "not_applicable")
-        self.assertEqual(updated["fixture"]["Yahoo!オークション"][0]["status"], "sold")
-        self.assertEqual(updated["fixture"]["Yahoo!オークション"][0]["note"], "別の調査")
+        self.assertEqual(updated["fixture"]["offers"]["Yahoo!オークション"][0]["status"], "sold")
+        self.assertEqual(updated["fixture"]["offers"]["Yahoo!オークション"][2]["status"], "not_applicable")
+        self.assertEqual(updated["fixture"]["offers"]["Yahoo!オークション"][1]["status"], "sold")
+        self.assertEqual(updated["fixture"]["offers"]["Yahoo!オークション"][1]["note"], "別の調査")
 
     def test_duplicate_link_leaves_edited_rows_untouched(self):
         old = {"status": "unchecked", "url": AUCTION}
         source, _ = self.prepare(old)
         data = json.loads(source.read_bytes())
-        rows = data["entries"][0]["offers"]["Yahoo!"]
+        rows = data["entries"][0]["offers"]["Yahoo!オークション"]
         rows.append(dict(old, note="既存"))
         source.write_text(json.dumps(data), encoding="utf-8")
         source, targets = self.select()
@@ -201,8 +202,8 @@ class RefreshReport(unittest.TestCase):
         source.write_text(json.dumps(data), encoding="utf-8")
         updated, outcomes, skipped = self.server.merge(source, targets, {AUCTION: Check("Fixture", "sold")})
         self.assertEqual((len(outcomes), skipped), (1, 1))
-        self.assertEqual(updated["fixture"]["Yahoo!"][0]["status"], "sold")
-        self.assertEqual(updated["fixture"]["Yahoo!"][1], rows[1])
+        self.assertEqual(updated["fixture"]["offers"]["Yahoo!オークション"][0]["status"], "sold")
+        self.assertEqual(updated["fixture"]["offers"]["Yahoo!オークション"][1], rows[1])
 
     def test_result_for_removed_entry_is_counted_as_skipped(self):
         source, targets = self.prepare({"status": "unchecked", "url": AUCTION})

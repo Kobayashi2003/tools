@@ -157,9 +157,10 @@ async function startOfferCheck(selection) {
 
 function applyOfferUpdates(updates) {
   for (const info of releases) {
-    const offers = updates[info.entry.id];
-    if (!offers) continue;
+    if (!Object.hasOwn(updates, info.entry.id)) continue;
+    const { offers, review } = updates[info.entry.id];
     info.entry.offers = offers;
+    info.entry.siteReview.offers = review;
     Object.assign(info, releaseData(info.entry));
     const destination = info.body?.parentElement;
     const expanded = destination?.querySelectorAll("details.other-results[open]") || [];

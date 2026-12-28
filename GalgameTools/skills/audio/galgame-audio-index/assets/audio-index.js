@@ -2,20 +2,10 @@
 
 const $ = id => document.getElementById(id);
 
-const marketLabels = new Map([
-  ["绯月", "緋月"], ["Mercari", "メルカリ"], ["Surugaya", "駿河屋"], ["ero-voice", "Seesaa Wiki"], ["煤炉", "メルカリ"], ["骏河屋", "駿河屋"], ["Sofmap", "ソフマップ"],
-]);
-const displayMarket = name => marketLabels.get(name) ?? name;
-const markets = [...reviewDefaults.offers, "Yahoo!"];
+const markets = JSON.parse($("offer-sites").textContent);
 const searchText = value => String(value).normalize("NFKC").toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96));
-const unclassifiedCategory = "分类待确认";
-const categories = {
-  "广播剧": "ドラマ", "语音": "ボイス", "现场演出": "ライブ", "广播节目": "ラジオ",
-  "歌曲与专辑": "アルバム", "其他音乐": "その他音楽", "原声带": "OST", "组合内容": "複合コンテンツ",
-  "网络广播剧": "WEBドラマ", "网络广播节目": "WEBラジオ", "网络语音": "WEBボイス",
-  "网络公开曲": "WEB公開曲", "DLsite音声": "DLsite音声", [unclassifiedCategory]: "分類未確認"
-};
-const categoryLabel = value => categories[value] || value;
+const categories = JSON.parse($("index-categories").textContent);
+const categoryLabel = value => categories[value];
 const offerTerms = {
   "按卖家、收货地及订单金额": "送料は販売者・配送先・注文金額による",
   "按卖家、订单及收货地": "送料は販売者・配送先・注文金額による",
@@ -65,7 +55,7 @@ const budgetLimitCny = 100;
 const budgetLimitLabel = budgetLimitCny + "元";
 
 const stateLabels = {
-  archived: "整理済み", online: "入手可能な音源あり", sale: "販売中", blocked: "確認不可", complete: "全件調査済み", verify: "要確認", history: "過去の情報",
+  archived: "整理済み", online: "入手可能な音源あり", sale: "販売中", blocked: "確認不可", complete: "全件調査済み", deferred: "調査保留", verify: "要確認", history: "過去の情報",
   "no-channel": "入手先を確認できず", unchecked: "未調査・記録なし", purchased: "購入済み", included: "所持品に収録", reissued: "復刻版を所持",
   "to-buy": "購入予定", unobtainable: "入手困難", retired: "収集対象外",
   "high-price": "予算超過", "non-high-price": "予算内", upgrade: "音質の改善が必要", partial: "一部所持",
@@ -87,7 +77,7 @@ const filterGroups = [
   { id: "price", band: "acquisition", label: "予算（" + budgetLimitLabel + "）", mode: "single", filters: ["high-price", "non-high-price"] },
   { id: "local", band: "context", label: "所持状況", mode: "any",
     filters: ["missing", "partial", "upgrade", "purchased", "included", "reissued", "alternate", "archived", "unverified"] },
-  { id: "review", band: "context", label: "調査状況", mode: "any", filters: ["complete", "verify", "blocked", "unchecked", "history"] },
+  { id: "review", band: "context", label: "調査状況", mode: "any", filters: ["complete", "verify", "blocked", "unchecked", "deferred", "history"] },
   { id: "special", band: "custom", label: "その他の条件", mode: "all", filters: [] }
 ];
 const filterModes = { single: "1つだけ", any: "いずれかに一致", all: "すべてに一致" };
@@ -125,7 +115,6 @@ const releases = [];
 let visibleReleases = [];
 let selectedRelease = null;
 let copiedLinks = [];
-let sourceReviewDeferred = false;
 let combinedView = false;
 let toastTimer;
 // Historical notes remain searchable and copyable without changing the source JSON.
@@ -206,25 +195,11 @@ async function copy(value) {
       await navigator.clipboard.writeText(value);
       notify("コピーしました");
       return;
-    } catch { /* Local files can require the legacy fallback. */ }
+    } catch { /* A local page can lack clipboard permission. */ }
   }
-  const active = document.activeElement;
-  const field = element("textarea");
-  field.value = value;
-  field.style.cssText = "position:fixed;top:0;left:0;opacity:0";
-  document.body.append(field);
-  field.select();
-  let copied;
-  try { copied = document.execCommand("copy"); } catch { copied = false; }
-  field.remove();
-  active?.focus({ preventScroll: true });
-  if (copied) {
-    notify("コピーしました");
-  } else {
-    $("manual-text").value = value;
-    if (!$("manual").open) $("manual").showModal();
-    $("manual-text").select();
-  }
+  $("manual-text").value = value;
+  if (!$("manual").open) $("manual").showModal();
+  $("manual-text").select();
 }
 
 function copyButton(label, value) {
@@ -237,7 +212,7 @@ function copyButton(label, value) {
 function channel(name, entries, price, owner) {
   const section = element("div", "", "channel");
   section.dataset.seller = name;
-  section.append(element("h3", displayMarket(name)));
+  section.append(element("h3", name));
   for (const entry of entries) {
     const result = element("div", "", "channel-entry");
     const line = element("div", "", "line");
@@ -394,7 +369,7 @@ function ownedAudioSection(entry) {
 }
 
 function quoteCurrency(channel, offer) {
-  if (jpyMarkets.has(displayMarket(channel)) || (channel === "iTunes Store" && offer.url?.startsWith("https://music.apple.com/jp/"))) return "JPY";
+  if (jpyMarkets.has(channel) || (channel === "iTunes Store" && offer.url?.startsWith("https://music.apple.com/jp/"))) return "JPY";
 }
 
 function money(text, fallback) {
@@ -420,7 +395,7 @@ function lowestPurchasePrice(entry, shop) {
   for (const [list, digital] of [[entry.offers, false], [entry.digitalOffers, true]]) {
     for (const [store, offers] of Object.entries(list || {})) {
       for (const offer of offers) {
-        if (shop && siteName(store, offer) !== shop) continue;
+        if (shop && store !== shop) continue;
         if (!hasStock(offer) || /当前出价|現在価格|入札中/.test(offer.saleType)) continue;
         const price = offer.priceForTarget || money(
           offer.price?.normalize("NFKC").replace(/\s*\(限时[^)]*\)$/, ""), quoteCurrency(store, offer)
@@ -433,16 +408,12 @@ function lowestPurchasePrice(entry, shop) {
         const cny = price.amount * rates.cnyPerUnit[price.currency] + (shippingRate ? shipping.amount * shippingRate : 0);
         if (!best || cny < best.cny) {
           const freight = digital ? "ダウンロード" : freeShipping ? "送料無料" : shippingRate ? "送料込み" : "送料未確定";
-          best = { cny, store: siteName(store, offer), freight };
+          best = { cny, store, freight };
         }
       }
     }
   }
   return best;
-}
-
-function isSourceReviewDeferred(entry) {
-  return sourceReviewDeferred && entry.sourceReviewActive !== true;
 }
 
 const manualMark = entry => manualStates.findLast(state => state.entries.has(entry.id));
@@ -454,7 +425,7 @@ function ownership(entry) {
   return entry.localState;
 }
 
-function flags({ entry, purchasePrice, sites, shops }) {
+function flags({ entry, purchasePrice, sites, shops, groups }) {
   const local = ownership(entry);
   const special = entry.statusFilterIds || [];
   const sources = Object.values(entry.sources || {}).flat();
@@ -470,10 +441,12 @@ function flags({ entry, purchasePrice, sites, shops }) {
   if (online) result.add("online");
   if (shops.length) result.add("sale");
   const incomplete = sites.filter(site => !site.done);
-  if (sites.length && !incomplete.length) result.add("complete");
+  if (groups.some(g => g.deferred)) result.add("deferred");
+  else if (sites.length && !incomplete.length) result.add("complete");
   for (const site of incomplete) result.add(site.state);
-  if (!online && !shops.length && sites.some(site => /^(sources|offers|digitalOffers)\//.test(site.key)) &&
-      !incomplete.some(site => /^(sources|offers|digitalOffers)\//.test(site.key))) result.add("no-channel");
+  const acquisition = groups.filter(g => !g.info);
+  if (!online && !shops.length && acquisition.some(g => g.sites.length) &&
+      acquisition.every(g => !g.deferred && g.complete === g.sites.length)) result.add("no-channel");
   if (purchasePrice) result.add(purchasePrice.cny > budgetLimitCny ? "high-price" : "non-high-price");
   if (sources.some(row => ["expired", "lead"].includes(row.status)) ||
       sales.some(row => ["sold","out_of_stock","removed","buyback","lead"].includes(row.status))) result.add("history");
@@ -657,7 +630,7 @@ function releaseDetail(releaseInfo) {
   if (workItems.length) lookup.append(lookup.querySelector(".work-tools"));
   const estimate = releaseInfo.purchasePrice;
   if (estimate && entry.localState !== "archived") {
-    const text = `確認できた最安値は約${estimate.cny.toFixed(2)}元（人民元／${displayMarket(estimate.store)}・${estimate.freight}）`;
+    const text = `確認できた最安値は約${estimate.cny.toFixed(2)}元（人民元／${estimate.store}・${estimate.freight}）`;
     const summary = element("p", text + " ", "note");
     summary.append(webLink(rates.sourceUrl, `換算レート（${rates.checkedAt}）`));
     lookup.prepend(summary);
@@ -1047,49 +1020,26 @@ function updateFilterButtons(matchingFields) {
   }
 }
 
-const renamedIndexPattern = /^(部分整理|完全整理) 缺失音声索引$/;
-const combinedIndexPattern = /^未所持の音声一覧（(部分整理|完全整理)）$/;
-
-function manualMarkIdentity(identity) {
-  return typeof identity === "string" ? identity.replace(combinedIndexPattern, "$1 缺失音声索引") : identity;
-}
-
-function markKeyPrefix(storageName, identity = indexIdentity) {
-  // Keep the original storage keys for both titles of a combined index.
-  identity = manualMarkIdentity(identity);
-  const pathname = renamedIndexPattern.test(identity)
-    ? new URL(identity + ".html", location.href).pathname
-    : location.pathname;
+function markKeyPrefix(storageName, storageId) {
+  const identity = storageId || indexIdentity;
+  const pathname = storageId ? new URL(storageId + ".html", location.href).pathname : location.pathname;
   return `audio-index:${storageName}:${pathname}:${identity}:`;
 }
 
-function removeLegacyMarks() {
-  const prefix = markKeyPrefix("skip");
-  try {
-    for (let index = localStorage.length - 1; index >= 0; index--) {
-      const key = localStorage.key(index);
-      if (key?.startsWith(prefix)) localStorage.removeItem(key);
-    }
-  } catch { /* Some browsers restrict storage on local pages. */ }
-}
-
 function init(data) {
-  pagePlan = data.sitePlan || {};
   rates = JSON.parse($("index-rates").textContent);
-  sourceReviewDeferred = data.sourceReviewDeferred === true;
   combinedView = data.combined === true;
   indexIdentity = data.title || data.company + " 音声索引";
-  document.title = data.title ? indexIdentity.replace(renamedIndexPattern, "未所持の音声一覧（$1）") : data.company + "の音声一覧";
+  document.title = data.title || data.company + "の音声一覧";
   $("heading").textContent = document.title;
   $("updated").textContent = "調査日 " + data.checkedAt;
-  removeLegacyMarks();
   for (const state of manualStates) {
-    state.keyPrefix = markKeyPrefix(state.storageName);
+    state.keyPrefix = markKeyPrefix(state.storageName, data.storageId);
     try {
       for (const entry of data.entries) {
         const key = state.keyPrefix + entry.id;
-        const from = manualMarkIdentity(entry.manualMarksFrom);
-        if (from !== manualMarkIdentity(indexIdentity) && renamedIndexPattern.test(from)) {
+        const from = entry.manualMarksFrom;
+        if (from && from !== (data.storageId || indexIdentity)) {
           const previousKey = markKeyPrefix(state.storageName, from) + entry.id;
           if (localStorage.getItem(previousKey) === "1") {
             if (localStorage.getItem(key) === null) localStorage.setItem(key, "1");

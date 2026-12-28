@@ -11,12 +11,12 @@ from urllib.parse import urlsplit
 
 from index_layout import DEFAULT_PORT, SKILL, combined_index_scope, output_filename, relative_path
 from offer_links import offer_targets
+from site_review import REVIEW_SITES, site_review
 
 TEMPLATE = SKILL / "assets" / "audio-index.html"
 EXCHANGE_RATES = TEMPLATE.with_name("exchange-rates.json")
-CATEGORIES = TEMPLATE.with_name("categories.json")
+CATEGORIES = json.loads(TEMPLATE.with_name("categories.json").read_text(encoding="utf-8"))
 SOURCE_STATES = {"valid", "verify", "blocked", "expired", "lead", "not_found", "unchecked"}
-REVIEW_SITES = json.loads((SKILL.parent / "review-sites.json").read_text(encoding="utf-8"))
 OFFER_STATES = {"blocked", "available", "verify", "sold", "out_of_stock", "removed", "buyback", "lead", "not_found", "unchecked", "not_applicable"}
 
 
@@ -92,25 +92,39 @@ def verify_channels(entry, key, states):
                 expect(field not in record or isinstance(record[field], str), f"{channel}: {field} must be a string")
 
 
+def verify_storage_id(item, key):
+    if key in item:
+        value = item[key]
+        expect(isinstance(value, str) and value.strip() and not re.search(r"[:/\\?#%\x00-\x1f]", value),
+               f"Invalid {key}")
+
+
 def verify_plan(item):
     plan = item.get("sitePlan", {})
     expect(isinstance(plan, dict) and plan.keys() <= REVIEW_SITES.keys(), "sitePlan: unknown group")
     for kind, names in plan.items():
+        if names is None:
+            continue
         expect(isinstance(names, list) and all(isinstance(n, str) and n.strip() == n and n for n in names)
                and len(names) == len(set(names)), f"sitePlan.{kind}: expected unique site names")
 
 
-def validate(data, folder, *, missing_images=None):
+def in_scope(data, entry, developers):
+    return developers is None or entry.get("company", data["company"]) in developers
+
+
+def validate(data, folder, *, missing_images=None, developers=None):
+    """Validate the entire page. Scoped audits check files only for selected developers."""
     verify_plan(data)
+    verify_storage_id(data, "storageId")
     expect(isinstance(data.get("company"), str) and data["company"].strip(), "company is required")
     verify_date(data.get("checkedAt"), "checkedAt")
     combined = data.get("combined", False)
     expect(isinstance(combined, bool), "combined must be true or false")
     if combined or "title" in data:
         title = data.get("title", "")
-        expect(isinstance(title, str) and title.strip() == title and title.strip(". ") and
-               not re.search(r'[<>:"/\\|?*\x00-\x1f]', title), "title must be a safe file name")
-        expect(not re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", title), "reserved title")
+        expect(isinstance(title, str) and title.strip() == title and title.strip(". "), "invalid title")
+        output_filename(data)
     expect(isinstance(data.get("refreshEnabled", False), bool), "refreshEnabled must be true or false")
     port = data.get("refreshPort", DEFAULT_PORT)
     expect(type(port) is int and 1 <= port <= 65535, "refreshPort must be a valid port number")
@@ -153,14 +167,8 @@ def validate(data, folder, *, missing_images=None):
         tags = entry.get("statusFilterIds", [])
         expect(isinstance(tags, list) and len(set(tags)) == len(tags) and set(tags) <= filter_ids,
                f"{product_id}: duplicate or undefined status filter")
-        if "offerReviewScope" in entry:
-            scope = entry["offerReviewScope"]
-            expect(isinstance(scope, dict) and scope.keys() <= {"offers", "digitalOffers"},
-                   f"{product_id}: offerReviewScope accepts offers and digitalOffers")
-            for channels in scope.values():
-                expect(isinstance(channels, list) and all(isinstance(name, str) and name.strip() == name and name
-                                                         for name in channels) and len(set(channels)) == len(channels),
-                       f"{product_id}: offerReviewScope requires unique channel names")
+        expect(entry["category"] in CATEGORIES, f"{product_id}: unknown category {entry['category']!r}")
+        verify_storage_id(entry, "manualMarksFrom")
         verify_plan(entry)
         for field in ("edition", "medium", "bonusStore", "contents"):
             expect(field not in entry or isinstance(entry[field], str), f"{product_id}: {field} must be text")
@@ -188,12 +196,13 @@ def validate(data, folder, *, missing_images=None):
         for art in [*entry.get("artwork", []), *(art for audio in owned for art in audio.get("artwork", []))]:
             rel = PureWindowsPath(art["path"])
             expect(not rel.anchor and ".." not in rel.parts and ":" not in art["path"], f"{product_id}: use a relative image path")
-            image = folder.joinpath(*rel.parts)
-            expect(image.resolve().is_relative_to(folder), f"{product_id}: image outside target: {image}")
-            if not image.is_file() or not image.stat().st_size:
-                if missing_images is None:
-                    raise ValueError(f"{product_id}: image missing or empty: {image}")
-                missing_images.append((product_id, image))
+            if in_scope(data, entry, developers):
+                image = folder.joinpath(*rel.parts)
+                expect(image.resolve().is_relative_to(folder), f"{product_id}: image outside target: {image}")
+                if not image.is_file() or not image.stat().st_size:
+                    if missing_images is None:
+                        raise ValueError(f"{product_id}: image missing or empty: {image}")
+                    missing_images.append((product_id, image))
             expect(art.get("kind") in {"Cover", "Disc", "Back", "BK", "Obi"} and art.get("label"), f"{product_id}: incomplete image entry")
             verify_url(art.get("sourceUrl"), product_id)
             expect(art.get("sourceUrl") or art.get("origin") == "local", f"{product_id}: image source required")
@@ -201,16 +210,6 @@ def validate(data, folder, *, missing_images=None):
 
 def script_json(value):
     return json.dumps(value, ensure_ascii=False).replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
-
-
-def normalize_categories(data):
-    aliases = json.loads(CATEGORIES.read_text(encoding="utf-8"))
-    for entry in [*data.get("entries", []), *data.get("resolvedEntries", [])]:
-        name = entry.get("category")
-        if isinstance(name, str):
-            expect(name in aliases or not re.search(r"[\u3040-\u30ffA-Za-z]", name),
-                   f"{entry.get('id')}: 未登録の分類 {name!r} を categories.json に追加してください")
-            entry["category"] = aliases.get(name, "分类待确认")
 
 
 def refresh_key(folder):
@@ -229,9 +228,15 @@ def refresh_key(folder):
 
 def render_template(data, rates, refresh):
     template = TEMPLATE.read_text(encoding="utf-8-sig")
+    page = {k: v for k, v in data.items() if k not in ("entries", "resolvedEntries", "sitePlan")}
+    page["entries"] = [
+        dict({k: v for k, v in entry.items() if k != "sitePlan"}, siteReview=site_review(data, entry))
+        for entry in data["entries"]
+    ]
     replacements = {
-        "__REVIEW_SITES__": script_json(REVIEW_SITES),
-        "__AUDIO_INDEX_DATA__": script_json({key: value for key, value in data.items() if key != "resolvedEntries"}),
+        "__AUDIO_CATEGORIES__": script_json(CATEGORIES),
+        "__OFFER_SITES__": script_json(REVIEW_SITES["offers"]),
+        "__AUDIO_INDEX_DATA__": script_json(page),
         "__AUDIO_INDEX_RATES__": script_json(rates),
         "__AUDIO_INDEX_CAPTIONS__": script_json(
             json.loads(TEMPLATE.with_name("index-captions.json").read_text(encoding="utf-8"))),
@@ -262,7 +267,6 @@ def build(input_path, destination):
     expect(folder.is_dir(), "Destination must be an existing index directory")
     data = json.loads(input_path.read_text(encoding="utf-8-sig"))
     validate(data, folder)
-    normalize_categories(data)
     rates = json.loads(EXCHANGE_RATES.read_text(encoding="utf-8"))
     verify_date(rates["checkedAt"], "Exchange rate date")
     verify_url(rates["sourceUrl"], "Exchange rate source")

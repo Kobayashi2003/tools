@@ -1,63 +1,17 @@
 """Compare an audio index, its offline page, site evidence and optional inventories."""
 import argparse
-from collections import defaultdict
 import json
 from pathlib import Path
 import re
 import sys
-from urllib.parse import urlsplit
 
-from build_index import (EXCHANGE_RATES, REVIEW_SITES, normalize_categories,
-                         refresh_config, render_template, validate)
+from build_index import EXCHANGE_RATES, in_scope, refresh_config, render_template, validate
 from index_layout import combined_index_scope, output_filename
-
-ALIASES = {"绯月": "緋月", "Mercari": "メルカリ", "Surugaya": "駿河屋",
-           "ero-voice": "Seesaa Wiki", "煤炉": "メルカリ", "骏河屋": "駿河屋", "Sofmap": "ソフマップ"}
-YAHOO = {"auctions.yahoo.co.jp": "Yahoo!オークション", "paypayfleamarket.yahoo.co.jp": "Yahoo!フリマ"}
+from site_review import site_review
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-def review_state(rows):
-    if any(r["status"] == "blocked" or r.get("refreshCheck", {}).get("confirmed") is False for r in rows):
-        return "blocked"
-    if any(r["status"] == "verify" or (r["status"] != "unchecked" and r.get("remaining")) for r in rows):
-        return "verify"
-    if not rows or any(r["status"] == "unchecked" or not r.get("checkedAt") or not r.get("note", "").strip()
-                       for r in rows):
-        return "unchecked"
-    return "none" if all(r["status"] == "not_found" for r in rows) else "done"
-
-
-def coverage(data, entry):
-    """Match assets/review.js, including legacy per-product plans."""
-    for kind, defaults in REVIEW_SITES.items():
-        sites = entry.get("sitePlan", {}).get(kind, data.get("sitePlan", {}).get(kind))
-        if sites is None and kind in ("offers", "digitalOffers") and "offerReviewScope" in entry:
-            sites = entry["offerReviewScope"].get(kind, [])
-        if sites is None:
-            deferred = kind == "sources" and data.get("sourceReviewDeferred") is True and entry.get("sourceReviewActive") is not True
-            sites = [] if deferred or entry["localState"] == "archived" else defaults
-        records = defaultdict(list)
-        inputs = entry.get("siteChecks", {}) if kind in ("release", "artwork") else entry
-        for name, rows in inputs.get(kind, {}).items():
-            for row in rows:
-                if row["status"] == "not_applicable":
-                    continue
-                key = ALIASES.get(name, name)
-                if name == "Yahoo!" and row.get("url"):
-                    key = YAHOO.get(urlsplit(row["url"]).hostname, name)
-                records[key].append(row)
-        required = {}
-        for name in sites:
-            if name == "Yahoo!" and kind == "offers":
-                required.update(dict.fromkeys(YAHOO.values()))
-            else:
-                required[ALIASES.get(name, name)] = None
-        for site in required:
-            yield f"{kind}/{site}", review_state(records[site])
 
 
 def page_matches(data, folder):
@@ -77,9 +31,10 @@ def page_matches(data, folder):
     return page == render_template(data, read_json(EXCHANGE_RATES), refresh)
 
 
-def audit(data, folder, base=None, inventories=()):
+def audit(data, folder, base=None, inventories=(), *, developers=None):
     issues = []
     gaps = {}
+    deferred = {}
     seen = {}
     indexed = set()
     complete = 0
@@ -118,13 +73,17 @@ def audit(data, folder, base=None, inventories=()):
     if not folder.is_dir() or base is not None and not base.is_dir():
         raise ValueError("Expected an HTML directory and optional local path base directory")
     missing_images = []
-    validate(data, folder, missing_images=missing_images)
+    validate(data, folder, missing_images=missing_images, developers=developers)
     for product_id, image in missing_images:
         issue("missing-image", product_id, image)
-    normalize_categories(data)
     missing_list = data.get("combined") and combined_index_scope(data.get("title")) is not None
-    for group in ("entries", "resolvedEntries"):
+    # Rendering and validation use the full document. Limit local checks to selected developers.
+    counts = {"entries": 0, "resolvedEntries": 0}
+    for group in counts:
         for entry in data.get(group, []):
+            if not in_scope(data, entry, developers):
+                continue
+            counts[group] += 1
             key = entry["id"]
             active = group == "entries"
             state = entry.get("localState")
@@ -133,12 +92,16 @@ def audit(data, folder, base=None, inventories=()):
                     issue("resolved-still-listed", key)
                 if state == "unverified" or entry["category"] == "分类待确认":
                     issue("unverified-item", key)
-                for site, status in coverage(data, entry):
-                    required += 1
-                    if status in ("done", "none"):
-                        complete += 1
-                    else:
-                        gaps.setdefault(key, {})[site] = status
+                for kind, states in site_review(data, entry).items():
+                    if states is None:
+                        deferred.setdefault(key, []).append(kind)
+                        continue
+                    required += len(states)
+                    for site, status in states.items():
+                        if status in ("done", "none"):
+                            complete += 1
+                        else:
+                            gaps.setdefault(key, {})[f"{kind}/{site}"] = status
             if (state in {"included", "reissued", "alternate"} or entry.get("audioMatch") == "full") and not entry.get("ownedAudio"):
                 issue("unverified-relationship", key)
             if not active and state != "archived" and entry.get("audioMatch") != "full":
@@ -166,12 +129,12 @@ def audit(data, folder, base=None, inventories=()):
             if canonical(Path(marker["path"])) not in indexed:
                 issue("marker-outside-index", "", marker["path"])
         for item in report["issues"]:
-            if item["code"] in ("unreadable", "link-skipped", "nonstandard-publisher", "missing-game-directory", "empty-or-inaccessible"):
+            if item["code"] in ("unreadable", "link-skipped", "nonstandard-developer", "missing-game-directory", "empty-or-inaccessible"):
                 issue("inventory-incomplete", "", item["paths"])
     if not page_matches(data, folder):
         issue("missing-or-stale-html", output_filename(data))
-    return {"listed": len(data["entries"]), "resolved": len(data.get("resolvedEntries", [])),
-            "completeSites": complete, "requiredSites": required, "gaps": gaps, "issues": issues}
+    return {"listed": counts["entries"], "resolved": counts["resolvedEntries"],
+            "completeSites": complete, "requiredSites": required, "gaps": gaps, "deferred": deferred, "issues": issues}
 
 
 def main():
@@ -180,15 +143,16 @@ def main():
     parser.add_argument("directory", type=Path, help="HTML output directory")
     parser.add_argument("--base", type=Path, help="Base directory of relative localPath values")
     parser.add_argument("--inventory", action="append", type=Path, default=[])
+    parser.add_argument("--developer", action="append", help="Check local paths and coverage for this company only (repeatable)")
     args = parser.parse_args()
     try:
         result = audit(read_json(args.data), args.directory.resolve(strict=True),
                        args.base.resolve(strict=True) if args.base else None,
-                       [read_json(p) for p in args.inventory])
+                       [read_json(p) for p in args.inventory], developers=args.developer)
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
         parser.exit(2, f"Cannot check index: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return int(bool(result["issues"] or result["gaps"]))
+    return int(bool(result["issues"] or result["gaps"] or result["deferred"]))
 
 
 if __name__ == "__main__":
