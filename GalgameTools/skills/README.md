@@ -2,11 +2,11 @@
 
 Organize visual novels by release, verify local files and track missing audio across collections.
 
-[Architecture](#skill-dependencies) · [Organizers](#choose-an-organizer) · [Archive](#archive) · [Audio](#audio) · [Login](#login) · [Rules](#shared-rules) · [Paths](#path-configuration) · [Tools](#script-entry-points) · [Tests](#verification)
+[Architecture](#skill-dependencies) · [Organizers](#choose-an-organizer) · [Audit](#collection-audit) · [Archive](#archive) · [Audio](#audio) · [Login](#login) · [Rules](#shared-rules) · [Paths](#path-configuration) · [Tools](#script-entry-points) · [Tests](#verification)
 
 ## Skill dependencies
 
-The **19 skills** are grouped into five modules. Three organizers coordinate seven archive skills, five audio skills and three site logins. [Backup](#standalone-backup) is independent. The diagram groups related tasks to show how a request moves through the system. Dashed arrows indicate optional site access.
+The three organizers coordinate collection and final checks. A direct audit is read-only. [Backup](#standalone-backup) runs independently. Dashed arrows indicate optional site access.
 
 ```mermaid
 flowchart TB
@@ -15,7 +15,8 @@ flowchart TB
         N["Nukige collection"]
     end
     U["Collection request"] --> O
-    U --> V["05 · Standalone backup<br/>Plan · verify · restore"]
+    U --> V["06 · Backup<br/>Plan · verify · restore"]
+    O --> Q["05 · Final audit<br/>Work folders · shared files · updated indexes"]
     R --> Shared["Common tasks"]
     N --> Shared
     R --> Extra["Regular collection only"]
@@ -31,7 +32,7 @@ flowchart TB
     classDef service fill:#e1f3ef,stroke:#4f9989,color:#15483d
     classDef auth fill:#f4ecfa,stroke:#a68abb,color:#483056
     class C,R,N task
-    class A,B,D,V service
+    class A,B,D,V,Q service
     class F,K,P auth
 ```
 
@@ -39,20 +40,26 @@ flowchart TB
 
 | Scope | Entry point | Responsibility |
 | --- | --- | --- |
-| Publisher catalog | [galgame-company-organizer](organizer/galgame-company-organizer/SKILL.md) | Inventory works and editions, delegate each work to Regular, then publish each requested index once. |
+| Developer catalog | [galgame-company-organizer](organizer/galgame-company-organizer/SKILL.md) | Inventory works and editions, delegate each work to Regular, then publish each requested index once. |
 | Selected works or releases | [galgame-regular-organizer](organizer/galgame-regular-organizer/SKILL.md) | Coordinate requested phases and publish the index for direct requests. |
 | `抜きゲー` collection or staging folder | [galgame-nukige-organizer](organizer/galgame-nukige-organizer/SKILL.md) | Keep audio and image markers in `ALBUM` and mixed extras in `SPECIAL`. Skip audio availability and index publishing. |
 
-For one operation, open the relevant skill below. The last column lists the skills it can call. Local-only requests stay offline.
+Local-only requests stay offline. The Archive and Audio tables list calls between skills.
+
+### Collection audit
+
+[galgame-collection-audit](audit/galgame-collection-audit/SKILL.md) checks the final layout against the selected edition and placement records. Regular and Nukige check individual works. Company checks the shared folders and consolidated index once. The audit reuses [audio checks](audio/references/audits.md) and reports exclusions separately from results.
+
+For local exceptions, create `audit/galgame-collection-audit/.local/exclusions.toml` with `developers = ["Sample Brand"]`. Git ignores the file. This setting affects only the final audit.
 
 ### Archive
 
 | Skill | Responsibility | Calls |
 | --- | --- | --- |
-| [galgame-media-archive](archive/galgame-media-archive/SKILL.md) | Verify and place disc sets, downloaded game files and disc materials. | — |
+| [galgame-media-archive](archive/galgame-media-archive/SKILL.md) | Verify and place game media and disc materials. Maintain [missing or unneeded game markers](_shared/layout/collection-layout.md#本体の収集対象とマーカー). | — |
 | [galgame-release-search](archive/galgame-release-search/SKILL.md) | List all matching GGBases magnets for user selection. Check KF shares when needed. | KF login |
 | [galgame-official-archive](archive/galgame-official-archive/SKILL.md) | Archive official BONUS materials and return audio and patch evidence to the organizer. | — |
-| [galgame-patch-archive](archive/galgame-patch-archive/SKILL.md) | Match patches by release. Check the publisher, VNDB and both 2DFan routes. | 2DFan search and download |
+| [galgame-patch-archive](archive/galgame-patch-archive/SKILL.md) | Match patches by release. Check official sources, VNDB and both 2DFan routes. | 2DFan search and download |
 | [galgame-save-archive](archive/galgame-save-archive/SKILL.md) | Verify full-unlock saves, starting with Seiya. | 2DFan search and download |
 | [2dfan-resource-search](archive/2dfan-resource-search/SKILL.md) | Search work pages and download listings separately. | 2DFan login |
 | [2dfan-resource-download](archive/2dfan-resource-download/SKILL.md) | Check points and permissions, then retrieve a confirmed file or verify its share. | 2DFan login |
@@ -100,28 +107,26 @@ Under `_shared/`, `layout/` defines collection paths, `references/` holds cross-
 
 Run commands from `skills/` with Python 3.11 or later. The [layout](_shared/layout/collection-layout.md) defines the folders beneath your local roots. Use absolute parent directories with forward slashes, including for UNC shares.
 
-Git ignores both the current and previous local configuration files. Create `_shared/.local/` if needed, then follow the applicable step.
-
-- **New installation** — Copy the [example](_shared/layout/paths.example.toml) to `_shared/.local/paths.toml` and fill in the required roots. Environment-only setups can skip this file.
-- **Upgrade** — Move `_shared/paths.local.toml` to `_shared/.local/paths.toml`. If the destination already exists, compare the values before making changes.
+Copy the [example](_shared/layout/paths.example.toml) to `_shared/.local/paths.toml` and fill in the required roots. Git ignores this directory. Environment-only setups can skip this file.
 
 | Local key under `[roots]` | Environment override | Used for |
 | --- | --- | --- |
 | `collection` | `GALGAME_COLLECTION_ROOT` | Regular collections, combined audio index and protected live saves |
-| `nukige` | `GALGAME_NUKIGE_ROOT` | Work folders without a publisher level |
+| `nukige` | `GALGAME_NUKIGE_ROOT` | Work folders without a developer level |
 | `workspace` | `GALGAME_WORKSPACE_ROOT` | Research records and temporary extractions |
 
 A supplied destination or verified existing folder takes precedence. Only configure the roots you need. An empty environment override fails explicitly. For a single staging job, pass its destination directly instead of changing a root. An explicit staging location never changes the configured live-save location.
 
 ```powershell
+python -B _shared/scripts/paths.py --filename 'A/B: Side?'
 python -B _shared/scripts/paths.py collection.partial
 python -B _shared/scripts/paths.py '@skill:galgame-audio-organizer'
 python -B _shared/scripts/paths.py '@skills/_shared/layout/collection-layout.md'
 $library = python -B _shared/scripts/paths.py collection.complete
-python -B _shared/scripts/paths.py pcGamePathTemplate --base "$library" --field publisher=SMEE
+python -B _shared/scripts/paths.py pcGamePathTemplate --base "$library" --field developer=SMEE
 ```
 
-The last command leaves the release date and title as fields for the organizer. Use `--base` for the parent of a relative template. A fully specified destination goes directly to the receiving skill. Resolution prints a UTF-8 path without creating it. To check an absolute target against the configured live saves, run `python -B _shared/scripts/paths.py --check-target "$library"`. The check rejects the save folder, its ancestors and its contents. It cannot identify unconfigured save locations.
+Use the original VNDB developer name for `developer`. The resolver [converts forbidden characters](_shared/layout/collection-layout.md#保存名の変換) in names automatically. Use `--filename` for a single name. The last command leaves the release date and title as fields for the organizer. Use `--base` for the parent of a relative template. A fully specified destination goes directly to the receiving skill. Resolution prints a UTF-8 path without creating it. To check an absolute target against the configured live saves, run `python -B _shared/scripts/paths.py --check-target "$library"`. The check rejects the save folder, its ancestors and its contents. It cannot identify unconfigured save locations.
 
 [Reference conventions](AGENTS.md#resolving-references) use `SKILL_ROOT` for a skill's own files and `SKILLS_ROOT` for the whole tree. `@skill:` and `@skills/` are resolved by [paths.py](_shared/scripts/paths.py), independently of the caller's working directory.
 
@@ -134,6 +139,7 @@ Use Python 3.11+ for the offline builder and audits. Backup requires Windows, Py
 | Operation | Entry point | Instructions |
 | --- | --- | --- |
 | Search titles and read the Magnet links for matching IDs | [ggbases.py](archive/galgame-release-search/scripts/ggbases.py) | [Candidate search](archive/galgame-release-search/SKILL.md#検索ツール) |
+| Check game folders and developer exclusions | [audit_game.py](audit/galgame-collection-audit/scripts/audit_game.py) | [Collection audit](audit/galgame-collection-audit/SKILL.md#実行) |
 | Inspect local files and markers | [audit_collection.py](audio/galgame-audio-organizer/scripts/audit_collection.py) | [Read-only checks](audio/references/audits.md) |
 | Compare the index with HTML, files and site evidence | [audit_index.py](audio/galgame-audio-index/scripts/audit_index.py) | [Read-only checks](audio/references/audits.md) |
 | Back up a collection | [backup.py](backup/galgame-collection-backup/scripts/backup.py) | [Backup commands](backup/galgame-collection-backup/references/commands.md) |
@@ -152,11 +158,14 @@ Run from `skills/`. The checker also supports `python -B -m _shared.scripts.chec
 ```powershell
 python -B _shared/scripts/check_layout.py
 python -B -m unittest discover -s _shared/tests
+python -B -m unittest discover -s audit/galgame-collection-audit/tests
 python -B -m unittest discover -s audio/galgame-audio-organizer/tests
 python -B -m unittest discover -s backup/galgame-collection-backup/tests
 uv run --no-project --with playwright python -B -m unittest discover -s audio/galgame-audio-index/tests
 uv run --no-project --with playwright python -B -m unittest discover -s archive/galgame-release-search/tests
 uv run --no-project --with playwright python -B -m unittest discover -s login/tests
 ```
+
+The index builder, local refresh service and offline audit share [site status calculations](audio/galgame-audio-index/scripts/site_review.py).
 
 The file tests use temporary collections. [Collection file rules](_shared/scripts/collection_files.py) are shared by the inventory audit and backup. Browser tests use installed Chrome with local fixtures and an isolated profile. The tests cover search pagination, blocked pages, link validation, index controls, the local refresh service and session isolation with synthetic data. They do not use collection or account data.

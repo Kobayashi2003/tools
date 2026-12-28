@@ -4,12 +4,17 @@
 
 - Use the [skill index](README.md#choose-an-organizer) to select the organizer or standalone skill. Pass the requested works, releases, sites, and actions to each phase. Local-only tasks stay offline. Research alone does not include downloading the target files or changing the collection. Honor explicit exclusions and existing site-specific spending permissions.
 - Update the [skill catalog and dependencies](README.md#skill-dependencies) when adding, moving, renaming, or removing a skill, or when its calls to other skills change.
+- When replacing a field, command or workflow, update callers, tests and documentation together. Remove the superseded implementation and aliases. Migrate affected data once, preserving user edits.
 
 ## Investigation and reporting
 
 Follow [site access](_shared/references/site-access.md) before online searches, including age confirmation, adult filters and sold-out listings. Track [progress and resumption](_shared/references/investigation-progress.md) across works and sites.
 
 Use the [reporting rules](_shared/references/organization-report.md) for collection jobs and standalone research. Login checks, backup operations and tool maintenance use their own results. Keep private reports, share links, passwords and generated pages outside the repository. Only the login tools may store site sessions in their ignored local folders. Keep credentials and site sessions out of progress records.
+
+## Final checks
+
+Use [collection audit](audit/galgame-collection-audit/SKILL.md) for standalone format reviews and after organizing files. Apply its local exclusions before inspecting the selected developer. Preserve the scope of partial requests. Search-only tasks do not trigger a collection audit.
 
 ## Resolving references
 
@@ -18,6 +23,8 @@ Use the [reporting rules](_shared/references/organization-report.md) for collect
 - Read only the referenced instructions required for the task. A reference does not expand the user's scope.
 
 ## Targets and working area
+
+- Apply [filename conversion](_shared/layout/collection-layout.md#保存名の変換) only to names being assigned. Keep original labels for lookup, display and exclusions. Check for collisions before placement.
 
 - Use the supplied destination first, then an existing folder for the verified release. Resolve remaining paths against the selected collection. Use the [regular layout](_shared/layout/collection-layout.md#通常整理) for regular organization and the [dedicated organizer](organizer/galgame-nukige-organizer/SKILL.md#作品と保存先) for `抜きゲー`.
 - Use [the path definitions](_shared/layout/collection-layout.toml) for defaults. For each required root, the environment overrides `_shared/.local/paths.toml` ([example](_shared/layout/paths.example.toml)). Never infer a drive from the shell or a sample. If a required base is missing, defer the affected placement and report the missing key. Never write to a path with unresolved fields.

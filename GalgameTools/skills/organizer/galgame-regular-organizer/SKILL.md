@@ -10,14 +10,15 @@ description: 通常コレクションの指定作品・発売版を整理する�
 ## 範囲と保存先
 
 - 指定された作品・版ごとに、対象サイトと調査範囲（`@skills/_shared/references/investigation-progress.md#対象`）を確定する。メーカー全体の棚卸しはメーカー整理、抜きゲーは専用の整理手順を使う。
+- 開発元の原名は共通の命名規則（`@skills/_shared/layout/collection-layout.md#ゲームフォルダの命名と媒体別の配置`）で作品ごとに確認する。
 - 利用者指定・引き継いだ保存先を優先する。未指定の保存先は通常整理の配置（`@skills/_shared/layout/collection-layout.md#通常整理`）から必要な分だけ決め、保存先パラメータ（`@skills/AGENTS.md#destination-parameters`）で渡す。対象版や配置先が不明な項目は `deferred` とし、独立した工程を続ける。
 
 ## 依頼に含まれる工程
 
 | 工程 | 渡すものと結果の使い方 |
 | --- | --- |
-| 本体の整理（`@skill:galgame-media-archive`） | 入力と既存のゲームフォルダ、媒体別の保存先。付属資料・同梱物の一覧を後続へ渡す。 |
-| 本体の検索（`@skill:galgame-release-search`） | 検索依頼、または本体収集で不足・破損がある版のみ。候補を利用者に提示し、選択待ちの間も他の工程を進める。 |
+| 本体の整理（`@skill:galgame-media-archive`） | 入力と既存のゲームフォルダ、媒体別の保存先。付属資料・同梱物の一覧を後続へ渡す。本体整理時は `game.unfound`・`game.notRequired` も解決し、棚卸しと必要な検索の後に `@skill:galgame-media-archive#本体マーカーの確定` へ判定根拠を渡す。 |
+| 本体の検索（`@skill:galgame-release-search`） | 検索依頼、または本体収集で不足・破損がある版のみ。候補を利用者に提示し、選択待ちの間も他の工程を進める。本体収集不要の版は自動検索しない。 |
 | 公式資料（`@skill:galgame-official-archive`） | BONUSや公式配布が対象、または複数工程で公式情報を共有する場合に使う。WEB音声・パッチの情報と取得済みファイルは担当工程へ渡す。 |
 | ローカル音声（`@skill:galgame-audio-organizer`） | 目録・同梱物・公式資料・取得済み音源と分類別の保存先。商品ID・版・所持状況・画像・複合特典のパスを受け取る。 |
 | 音源・販売調査（`@skill:galgame-audio-availability`） | 確認済みの商品情報と調査範囲を渡し、商品別の入手可否と根拠を受け取る。 |
@@ -30,6 +31,6 @@ description: 通常コレクションの指定作品・発売版を整理する�
 
 ## 集約と報告
 
-- メーカー整理からの依頼は、版ごとの調査・取得・配置結果と商品ID別の変更点を呼び出し元へ返す。個別に索引を書き出さない。
+- 配置後、整理結果の監査（`@skill:galgame-collection-audit`）で対象作品を確認する。メーカー整理からの依頼では、版ごとの結果、監査記録、商品ID別の変更点を返し、共通フォルダの照合と索引更新は呼び出し元に任せる。
 - 直接の依頼では、索引更新が対象なら音声索引（`@skill:galgame-audio-index`）に既存JSON、差分と出力先を渡す。既存索引と対応する商品の追加・解決、マーカーや画像の変更があった場合も、明示的な除外がなければ該当IDの画像と出典を同期する。複数作品を同じ索引に反映する場合は一度にまとめる。
-- 整理結果の二表（`@skills/_shared/references/organization-report.md`）を作品ごとに返す。
+- 直接の依頼では共通フォルダと更新後の索引も対象範囲で一度だけ照合する。整理結果の二表（`@skills/_shared/references/organization-report.md`）を作品ごとに返す。
