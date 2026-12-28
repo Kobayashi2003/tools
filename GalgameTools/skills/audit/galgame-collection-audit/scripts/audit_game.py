@@ -18,7 +18,7 @@ from _shared.scripts.paths import FIELD, absolute, filename_text, layout_paths
 EXCLUSIONS = Path(__file__).resolve().parents[1] / ".local" / "exclusions.toml"
 MATERIALS = ("マニュアル", "レーベル", "ジャケット")
 DISC_SIDECARS = {".mds", ".ccd", ".sub", ".cue"}
-DISC_EXTENSIONS = DISC_SIDECARS | {".iso", ".mdf", ".img", ".bin", ".nrg", ".cdi", ".cif", ".d88", ".fdi", ".chd", ".cso"}
+DISC_EXTENSIONS = DISC_SIDECARS | {".iso", ".mdf", ".img", ".bin", ".mdx", ".nrg", ".cdi", ".cif", ".d88", ".fdi", ".chd", ".cso"}
 INSTALL_EXTENSIONS = {".exe", ".msi", ".bin", ".cab", ".dat", ".xp3", ".arc", ".pak", ".pck", ".rpa"}
 FIELDS = {
     "releaseDateYYMMDD": r"(?P<date>[0-9]{6})",
@@ -67,6 +67,11 @@ def name_issue(folder, developer, template):
         date(2000 + int(value[:2]), int(value[2:4]), int(value[4:]))
     except ValueError:
         return "release-date", value
+    title = match["title"]
+    if title.casefold().startswith(f"[{developer}]".casefold()):
+        return "check-developer-prefix", developer
+    if re.match(r"「.+?」 *ミニゲーム *「", title):
+        return "check-minigame", title
     label = re.search(r"\s(初回限定版|初回版|特別版|パッケージ版|ダウンロード版|DL版|Disc版)$", match["title"], re.I)
     if label:
         return "check-edition-label", label[1]
@@ -114,13 +119,13 @@ class GameAudit:
     def issue(self, code, path, detail=""):
         self.issues.append({"code": code, "path": str(path), "detail": detail})
 
-    def children(self, folder):
+    def children(self, folder, *, report_empty=True):
         try:
             items = sorted(folder.iterdir(), key=lambda p: p.name)
         except OSError as exc:
             self.blocked.append(str(exc))
             return
-        if not items:
+        if report_empty and not items:
             self.issue("empty-directory", folder)
         for path in items:
             try:
@@ -136,11 +141,15 @@ class GameAudit:
                 continue
             yield path, is_dir, info.st_size
 
-    def disc(self, folder):
+    def disc(self, folder) -> bool | None:
+        """Return None for a materials-only tree, False for unrecognized disc data."""
         files = []
-        found = False
+        found = None
+        card = Path(self.layout["gameDisc.serialCard"]).name
         for path, is_dir, size in self.children(folder):
             if not is_dir:
+                if found is None:
+                    found = False
                 suffix = path.suffix.lower()
                 if suffix not in DISC_EXTENSIONS:
                     continue
@@ -151,47 +160,68 @@ class GameAudit:
                 if suffix not in DISC_SIDECARS:
                     found = True
                 continue
-            materials = [name for name in MATERIALS if name in path.name]
-            if materials:
+            if path.name == card:
                 self.check_nonempty(path)
-                expected = "・".join(materials)
+                continue
+            # A BOX title can contain a material word without being a scan folder.
+            labels = re.split(r"[\s・＆&＋+、,]+", path.name)
+            if all(label in MATERIALS for label in labels):
+                self.check_nonempty(path)
+                expected = "・".join(name for name in MATERIALS if name in labels)
                 if path.name != expected:
                     self.issue("disc-material-name", path, expected)
             else:
-                found = self.disc(path) or found
+                child = self.disc(path)
+                if child is not None:
+                    found = found or child
         for stem, missing in missing_companions(files):
             self.issue("check-disc-companion", stem, missing)
         return found
 
-    def game_files(self, folder):
+    def game_files(self, folder, *, root=True):
         # Stop at the first payload candidate. Completeness is checked against the archive record.
-        for path, is_dir, size in self.children(folder):
+        # Empty runtime directories are part of the installation.
+        for path, is_dir, size in self.children(folder, report_empty=root):
             if is_dir:
-                if self.game_files(path):
+                if self.game_files(path, root=False):
                     return True
             elif size and path.suffix.lower() in INSTALL_EXTENSIONS:
                 return True
         return False
 
-    def packages(self, folder, key):
+    def packages(self, folder, key, *, allow_members):
         single = pattern(Path(self.layout[key]).name)
         numbered = pattern(Path(self.layout[key + "Numbered"]).name)
         numbers = set()
-        for path, is_dir, _ in self.children(folder):
+        for path, is_dir, _ in self.patch_entries(folder):
             if not is_dir:
                 self.issue("loose-patch", path)
                 continue
             match = numbered.fullmatch(path.name)
             if not match and not single.fullmatch(path.name):
-                self.issue("patch-name", path)
+                if allow_members:
+                    # A single member layer. Numbering restarts inside each title.
+                    self.packages(path, key, allow_members=False)
+                else:
+                    self.issue("patch-name", path)
                 continue
             number = match["number"] if match else None
             if number in numbers:
                 self.issue("duplicate-patch-number", path)
             numbers.add(number)
-            self.check_nonempty(path)
+            entries = list(self.children(path))
+            if entries and all(not subdir and p.suffix.lower() == ".bak" for p, subdir, _ in entries):
+                self.issue("check-backup-only", path)
         if None in numbers and len(numbers) > 1:
             self.issue("mixed-patch-numbering", folder)
+
+    def patch_entries(self, folder):
+        serial = Path(self.layout["game.serial"])
+        for path, is_dir, size in self.children(folder):
+            if path.name.casefold() in {serial.stem.casefold(), serial.name.casefold()}:
+                self.issue("check-serial-location", path, serial.name)
+            else:
+                yield path, is_dir, size
 
     def check_nonempty(self, path):
         try:
@@ -201,14 +231,25 @@ class GameAudit:
         except OSError as exc:
             self.blocked.append(str(exc))
 
-    def save_or_bonus(self, folder, save):
+    def subfolders(self, folder):
         for path, is_dir, _ in self.children(folder):
-            if not is_dir:
+            if is_dir:
+                yield path
+            else:
                 self.issue("missing-subfolder", path)
-            elif save:
-                for entry, subdir, _ in self.children(path):
-                    if subdir and entry.name.casefold() == path.name.casefold():
-                        self.issue("check-save-wrapper", entry)
+
+    def saves(self, folder):
+        for path in self.subfolders(folder):
+            for entry, subdir, _ in self.children(path):
+                if subdir and entry.name.casefold() == path.name.casefold():
+                    self.issue("check-save-wrapper", entry)
+
+    def bonus(self, folder):
+        minigames = Path(self.layout["bonus.minigame"]).parent.name
+        for path in self.subfolders(folder):
+            if path.name == minigames:
+                for title in self.subfolders(path):
+                    self.check_nonempty(title)
             else:
                 self.check_nonempty(path)
 
@@ -220,6 +261,7 @@ class GameAudit:
         entries = list(self.children(root))
         other = []
         marked = []
+        materials_only = None
         present = False
         start = len(self.issues)
         for path, is_dir, size in entries:
@@ -232,12 +274,15 @@ class GameAudit:
                     self.issue("expected-media-directory", path)
                     continue
                 before = len(self.issues)
-                if media[path.name](path):
+                payload = media[path.name](path)
+                if payload:
                     present = True
+                elif payload is None and len(self.issues) == before:
+                    materials_only = path
                 elif not self.blocked and len(self.issues) == before:
                     self.issue("no-game-data", path)
             else:
-                other.append((path, is_dir))
+                other.append((path, is_dir, size))
 
         if len(marked) > 1:
             self.issue("conflicting-game-markers", root)
@@ -245,7 +290,9 @@ class GameAudit:
             self.issue("game-marker-with-media", root)
         if self.blocked:
             return other
-        if marked == ["not_required"] and not present and not other and len(self.issues) == start:
+        if materials_only and not marked and not present:
+            self.issue("no-game-data", materials_only)
+        if marked == ["not_required"] and not materials_only and not other and len(self.issues) == start:
             self.issue("check-missing-extras", root)
         if len(self.issues) != start:
             self.media = "review"
@@ -258,7 +305,7 @@ class GameAudit:
             self.issue("missing-game-marker", root)
         return other
 
-    def inspect(self, root, developer, nukige):
+    def inspect(self, root, developer, nukige, box):
         layout = self.layout
         template = layout["nukige.game" if nukige else "pcGamePathTemplate"]
         finding = name_issue(root, developer, template)
@@ -266,44 +313,54 @@ class GameAudit:
             self.issue(finding[0], root, finding[1])
         packages = {str(Path(layout[key]).parent): key for key in ("patch.crack", "patch.uncensored")}
         save = str(Path(layout["fullSavePathTemplate"]).parent)
-        opaque = {layout["nukige.audio"], layout["nukige.mixed"]} if nukige else set()
-        for path, is_dir in self.inspect_media(root):
-            if not is_dir:
+        extras = set()
+        if nukige or box:
+            scope = "nukige" if nukige else "box"
+            extras = {layout[f"{scope}.audio"], layout[f"{scope}.mixed"]}
+        for path, is_dir, size in self.inspect_media(root):
+            if path.name.casefold() == layout["game.serial"].casefold():
+                if is_dir or not size or path.name != layout["game.serial"]:
+                    self.issue("invalid-serial-file", path, layout["game.serial"])
+            elif not is_dir:
                 self.issue("check-loose-file", path)
             elif path.name in packages:
-                self.packages(path, packages[path.name])
-            elif path.name in (save, layout["bonus.root"]):
-                self.save_or_bonus(path, path.name == save)
+                self.packages(path, packages[path.name], allow_members=box)
+            elif path.name == save:
+                self.saves(path)
+            elif path.name == layout["bonus.root"]:
+                self.bonus(path)
             elif path.name == layout["patch.update"]:
-                for child, nested, _ in self.children(path):
+                for child, nested, _ in self.patch_entries(path):
                     if nested:
                         self.check_nonempty(child)
-            elif path.name in opaque:
+            elif path.name in extras:
                 self.check_nonempty(path)
             else:
                 self.issue("check-placement", path)
 
 
-def audit_game(root, developer, nukige, layout):
+def audit_game(root, developer, nukige, layout, *, box=False):
+    if nukige and box:
+        raise ValueError("BOX mode requires a regular collection")
     audit = GameAudit(layout)
     try:
         for part in (*reversed(root.parents), root):
             if not directory(part):
                 raise NotADirectoryError(str(part))
-        audit.inspect(root, developer, nukige)
+        audit.inspect(root, developer, nukige, box)
     except OSError as exc:
         audit.blocked.append(str(exc))
     return {"game": str(root), "media": audit.media, "issues": audit.issues, "blocked": audit.blocked}
 
 
-def run(developer, games, nukige, config):
+def run(developer, games, nukige, config, *, box=False):
     if identity(developer) in exclusions(config):
         return {"developer": developer, "status": "excluded", "games": []}
     roots = dict.fromkeys(map(absolute, games))
     if not roots:
         return {"developer": developer, "status": "eligible", "games": []}
     layout = layout_paths()
-    reports = [audit_game(root, developer, nukige, layout) for root in roots]
+    reports = [audit_game(root, developer, nukige, layout, box=box) for root in roots]
     if any(r["blocked"] for r in reports):
         status = "blocked"
     elif any(r["issues"] for r in reports):
@@ -316,11 +373,13 @@ def run(developer, games, nukige, config):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--developer", required=True, help="Verified original developer name")
-    parser.add_argument("--nukige", action="store_true", help="Use the flat game layout")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--box", action="store_true", help="Check confirmed regular sets with member-specific patches")
+    mode.add_argument("--nukige", action="store_true", help="Use the flat game layout")
     parser.add_argument("games", type=Path, nargs="*", help="Absolute game directories. Omit to check eligibility only.")
     args = parser.parse_args()
     try:
-        result = run(args.developer, args.games, args.nukige, EXCLUSIONS)
+        result = run(args.developer, args.games, args.nukige, EXCLUSIONS, box=args.box)
     except (KeyError, OSError, ValueError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2))

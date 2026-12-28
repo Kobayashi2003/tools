@@ -17,7 +17,7 @@ FIELD = re.compile(r"\{(\w+)\}")
 # Apply the same character map as convert-to-filename.ps1 to labels, never to paths.
 FULLWIDTH = str.maketrans(r'\/:*?"<>|', '＼／：＊？＂＜＞｜')
 RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)", re.I)
-LABELS = {"developer", "title", "productName", "purpose", "patchPackageName", "archiveName"}
+LABELS = {"member", "developer", "title", "productName", "purpose", "patchPackageName", "archiveName"}
 
 
 def filename_text(value):
@@ -124,6 +124,12 @@ class Paths:
             parent = self.root(root)
         else:
             raise ValueError(f"{key} requires an explicit base")
+        # A BOX member scopes the medium or patch family, not the package name.
+        if "member" in fields and (key.startswith("patch.") or key in {
+            "gameDisc.directory", "gameFiles.directory", "gameDisc.materials",
+        }):
+            category, *tail = PureWindowsPath(template).parts
+            template = "/".join((category, "{member}", *tail))
         unknown = fields.keys() - set(FIELD.findall(template))
         if unknown:
             raise ValueError(f"Unknown fields for {key}: {sorted(unknown)}")

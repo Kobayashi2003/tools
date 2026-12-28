@@ -39,6 +39,47 @@ class CollectionAudit(unittest.TestCase):
         self.assertEqual(before, sorted(self.root.rglob("*")))
         self.assertEqual(marker.read_bytes(), b"cover")
 
+    def test_box_markers_are_local_to_the_album_root(self):
+        album = self.root / "ALBUM"
+        product = album / "[CD-01] Title"
+        product.mkdir(parents=True)
+        (product / "01.wav").write_bytes(b"audio")
+        (product / "Cover.jpg").write_bytes(b"cover")
+        (product / "「A」.jpg").write_bytes(b"cover")
+        (album / "## [CD-02] Voice.jpg").write_bytes(b"cover")
+        (album / "Disc 02 Special.txt").touch()
+        (album / "Theme.txt").touch()
+        normal = inventory(audio=[album])
+        self.assertFalse(any(Path(m["path"]).parent == album for m in normal["markers"]))
+        box = inventory(box_albums=[album])
+        self.assertEqual(box["scope"], "box-album")
+        self.assertCountEqual([x["kind"] for x in box["markers"]], ["image", "text", "text"])
+        self.assertFalse(box["issues"])
+        (album / "# [CD-01] Title.txt").touch()
+        (album / "Cover.jpg").write_bytes(b"image")
+        (album / "loose.wav").write_bytes(b"audio")
+        self.assertCountEqual([x["code"] for x in inventory(box_albums=[album])["issues"]],
+                              ["marker-and-media", "check-loose-file", "check-loose-file"])
+
+    def test_box_product_with_artwork_only_and_full_date_needs_review(self):
+        product = self.root / "[2401XX]「Title」Album"
+        product.mkdir()
+        (product / "Cover.jpg").write_bytes(b"cover")
+        data = inventory(box_albums=[self.root])
+        self.assertFalse(data["markers"])
+        self.assertCountEqual([i["code"] for i in data["issues"]], ["check-box-date", "check-box-product"])
+
+    def test_same_image_across_separate_boxes_is_intentional(self):
+        boxes = [self.root / name / "ALBUM" for name in ("A", "B")]
+        for album in boxes:
+            album.mkdir(parents=True)
+            (album / "[CD-01] Title.jpg").write_bytes(b"scan")
+        self.assertFalse(inventory(box_albums=boxes)["issues"])
+        (boxes[0] / "Second.jpg").write_bytes(b"scan")
+        self.assertEqual(inventory(box_albums=boxes)["issues"][0]["code"], "same-image")
+        with self.assertRaises(ValueError):
+            inventory(audio=[self.root], box_albums=boxes)
+
     def test_explicit_roots_and_nonempty_text(self):
         (self.root / "[240101]「A」.txt").write_text("memo")
         (self.root / "「B」.txt").touch()

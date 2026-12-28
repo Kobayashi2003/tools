@@ -7,9 +7,11 @@ Python 3.11 以降。例は `skills/` から実行する。出力は標準出力
 ```powershell
 python -B -X utf8 audio/galgame-audio-organizer/scripts/audit_collection.py --developer 'X:/Collection/Sample' | Set-Content -Encoding utf8 'X:/Work/inventory.json'
 python -B -X utf8 audio/galgame-audio-organizer/scripts/audit_collection.py --audio 'Y:/Sample/ALBUM' --audio 'Y:/Sample/SPECIAL'
+python -B -X utf8 audio/galgame-audio-organizer/scripts/audit_collection.py --box-album 'X:/Collection/Sample/1. ゲーム - PC/[240229] Pack/ALBUM'
 ```
 
 - `--developer` は通常のメーカー単位。共通のパス定義（`@skills/_shared/layout/collection-layout.toml`）からPCゲーム、音声、その他の音声、複合特典のディレクトリ名を取得する。独自構成は `--games` に作品の親、`--audio` に照合する分類のルートを直接指定する。複数指定可。ゲーム本体の中身やプレイデータは走査しない。
+- 通常BOXは `--box-album` で確認済みの `box.audio` のルートだけを別に検査する。直下の短縮名マーカーを認識し、商品内の画像をマーカーにしない。同一画像はBOXごとに比較する。`check-box-date` は日付を省くべきか、`check-box-product` は実データのない商品フォルダかを確認する。複合特典は `--audio` で別途確認する。両側の対応は商品IDと版別の配置記録で照合し、BOX専用の結果は索引の `--inventory` に渡さない。
 - `games` は作品候補、`media` は音声・映像・書庫等がある場所、`markers` は規定の命名に合う画像・空TXT・拡張子のない空ファイルの候補。実ファイルのあるフォルダと商品数は一致しない。書庫の中身や版、画像の適否は別途照合する。
 - `issues` に重複マーカー、同じ階層の同名音源候補、同じ画像のSHA-256、単体画像だけのBK、規定外のマーカー、空フォルダ、分類不明や読めないパスを出す。個別画像を自動で統合しない。未登録商品の発見には作品単位の外部調査が必要。
 

@@ -44,6 +44,8 @@ flowchart TB
 | Selected works or releases | [galgame-regular-organizer](organizer/galgame-regular-organizer/SKILL.md) | Coordinate requested phases and publish the index for direct requests. |
 | `抜きゲー` collection or staging folder | [galgame-nukige-organizer](organizer/galgame-nukige-organizer/SKILL.md) | Keep audio and image markers in `ALBUM` and mixed extras in `SPECIAL`. Skip audio availability and index publishing. |
 
+For a regular [boxed set](organizer/galgame-regular-organizer/references/collection-box.md), retain the complete release and verify separate copies of bundled items in the developer folders. Use `--box` for the game audit and `--box-album` for the [short album names](audio/references/audits.md).
+
 Local-only requests stay offline. The Archive and Audio tables list calls between skills.
 
 ### Collection audit
@@ -56,7 +58,7 @@ For local exceptions, create `audit/galgame-collection-audit/.local/exclusions.t
 
 | Skill | Responsibility | Calls |
 | --- | --- | --- |
-| [galgame-media-archive](archive/galgame-media-archive/SKILL.md) | Verify and place game media and disc materials. Maintain [missing or unneeded game markers](_shared/layout/collection-layout.md#本体の収集対象とマーカー). | — |
+| [galgame-media-archive](archive/galgame-media-archive/SKILL.md) | Verify and place game media, serials and disc materials. Maintain [missing or unneeded game markers](_shared/layout/collection-layout.md#本体の収集対象とマーカー). | — |
 | [galgame-release-search](archive/galgame-release-search/SKILL.md) | List all matching GGBases magnets for user selection. Check KF shares when needed. | KF login |
 | [galgame-official-archive](archive/galgame-official-archive/SKILL.md) | Archive official BONUS materials and return audio and patch evidence to the organizer. | — |
 | [galgame-patch-archive](archive/galgame-patch-archive/SKILL.md) | Match patches by release. Check official sources, VNDB and both 2DFan routes. | 2DFan search and download |
@@ -125,6 +127,8 @@ python -B _shared/scripts/paths.py '@skills/_shared/layout/collection-layout.md'
 $library = python -B _shared/scripts/paths.py collection.complete
 python -B _shared/scripts/paths.py pcGamePathTemplate --base "$library" --field developer=SMEE
 ```
+
+For a specific title within a set, add `--field member=Title` to a game medium or patch path. Omit it for a shared disc or a set-wide patch.
 
 Use the original VNDB developer name for `developer`. The resolver [converts forbidden characters](_shared/layout/collection-layout.md#保存名の変換) in names automatically. Use `--filename` for a single name. The last command leaves the release date and title as fields for the organizer. Use `--base` for the parent of a relative template. A fully specified destination goes directly to the receiving skill. Resolution prints a UTF-8 path without creating it. To check an absolute target against the configured live saves, run `python -B _shared/scripts/paths.py --check-target "$library"`. The check rejects the save folder, its ancestors and its contents. It cannot identify unconfigured save locations.
 

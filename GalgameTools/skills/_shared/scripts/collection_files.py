@@ -6,9 +6,9 @@ PRODUCT = re.compile(r'^(?:(?:#{1,2}|-{1,2}) +)?(?:\[[0-9X]{6}\]|「)', re.I)
 PREFIX = re.compile(r'^(?:#{1,2}|-{1,2}) +')
 
 
-def marker_kind(path, size):
+def marker_kind(path, size, *, short_name=False):
     """Called only for loose files. A dot in a Japanese product title is common."""
-    if not PRODUCT.match(path.name):
+    if not short_name and not PRODUCT.match(path.name):
         return None
     suffix = path.suffix[1:].lower()
     if suffix in IMAGES:

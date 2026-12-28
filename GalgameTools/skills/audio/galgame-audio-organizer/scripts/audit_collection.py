@@ -4,6 +4,7 @@ from collections import defaultdict
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import sys
@@ -31,8 +32,12 @@ def digest(path):
     return h.hexdigest()
 
 
-def inventory(developers=(), audio=(), games=()):
+def inventory(developers=(), audio=(), games=(), *, box_albums=()):
+    if box_albums and (developers or audio or games):
+        raise ValueError("Audit BOX albums separately from developer or index inventories")
     result = {"games": [], "media": [], "markers": [], "issues": []}
+    if box_albums:
+        result["scope"] = "box-album"
     images = defaultdict(list)
     matches = defaultdict(list)
     visited = {}
@@ -59,7 +64,7 @@ def inventory(developers=(), audio=(), games=()):
         except OSError:
             issue("unreadable", folder)
 
-    def scan(folder):
+    def scan(folder, *, album_root=False):
         if folder in visited:
             return visited[folder]
         visited[folder] = False
@@ -76,8 +81,13 @@ def inventory(developers=(), audio=(), games=()):
         # A multi-disc product may hold all its audio in CD1, CD2, etc.
         has_media = bool(media)
         for child, directory, _ in contents:
+            if album_root and re.match(r"^\[[0-9X]{6}\]", PREFIX.sub("", child.name), re.I):
+                issue("check-box-date", child)
             if directory:
-                has_media |= scan(child)
+                child_media = scan(child)
+                if album_root and not child_media:
+                    issue("check-box-product", child)
+                has_media |= child_media
         visited[folder] = has_media
         if has_media:
             matches[folder.parent, identity(folder.name)].append(("media", folder))
@@ -89,19 +99,22 @@ def inventory(developers=(), audio=(), games=()):
                     issue("empty-media", p)
                 if PRODUCT.match(p.name):
                     matches[folder, identity(p.stem)].append(("media", p))
-        if folder.name.upper() == "BK":
+        if folder.name.upper() == "BK" or (box_albums and not album_root):
             return has_media
         for p, directory, size in contents:
             if directory:
                 continue
             # An album's own dated jacket is not a second product. A named
             # subcategory (e.g. a series) can still contain standalone markers.
-            if has_media and PRODUCT.match(folder.name) and p.suffix[1:].lower() in IMAGES:
+            if not album_root and has_media and PRODUCT.match(folder.name) and p.suffix[1:].lower() in IMAGES:
                 if media or identity(folder.name) == identity(p.stem):
                     continue
-            kind = marker_kind(p, size)
+            if album_root and identity(p.stem) in {"cover", "disc", "back", "front"}:
+                issue("check-loose-file", p)
+                continue
+            kind = marker_kind(p, size, short_name=album_root)
             if not kind:
-                if PRODUCT.match(p.name) and p.suffix[1:].lower() not in AUDIO | CONTAINERS:
+                if album_root or (PRODUCT.match(p.name) and p.suffix[1:].lower() not in AUDIO | CONTAINERS):
                     issue("check-loose-file", p)
                 continue
             name = p.name if kind == "extensionless" else p.stem
@@ -111,7 +124,7 @@ def inventory(developers=(), audio=(), games=()):
                 issue("nonstandard-marker", p)
             if kind == "image":
                 try:
-                    images[digest(p)].append(p)
+                    images[folder if album_root else None, digest(p)].append(p)
                 except OSError:
                     issue("unreadable", p)
 
@@ -168,6 +181,8 @@ def inventory(developers=(), audio=(), games=()):
         game_list(path)
     for path in audio:
         scan(path)
+    for path in box_albums:
+        scan(path, album_root=True)
     for group in matches.values():
         if sum(kind == "marker" for kind, _ in group) > 1:
             issue("duplicate-marker", *(p for _, p in group))
@@ -184,16 +199,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("developer", "audio", "games"):
         parser.add_argument("--" + arg, type=Path, action="append", default=[])
+    parser.add_argument("--box-album", type=Path, action="append", default=[],
+                        help="Inspect the ALBUM root of a confirmed BOX separately")
     args = parser.parse_args()
-    if not (args.developer or args.audio or args.games):
-        parser.error("Specify --developer, --audio or --games")
+    if not any(vars(args).values()):
+        parser.error("Specify --developer, --audio, --games or --box-album")
     for roots in vars(args).values():
         for i, root in enumerate(roots):
             if not root.is_dir() or root.is_symlink() or getattr(root.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                 parser.error(f"Expected a directory, not a link: {root}")
             roots[i] = root.absolute()
     try:
-        result = inventory(args.developer, args.audio, args.games)
+        result = inventory(args.developer, args.audio, args.games, box_albums=args.box_album)
     except (KeyError, IndexError, OSError, ValueError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2))

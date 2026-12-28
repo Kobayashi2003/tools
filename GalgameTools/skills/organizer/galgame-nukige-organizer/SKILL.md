@@ -16,7 +16,7 @@ description: 抜きゲーの作品別フォルダを整理する。整理途中�
 
 | 工程 | このコレクションでの扱い |
 | --- | --- |
-| 本体の整理（`@skill:galgame-media-archive`） | 作品内の媒体別保存先を渡し、同梱物を確認する。本体整理時は `game.unfound`・`game.notRequired` も解決し、棚卸しと必要な検索の後に `@skill:galgame-media-archive#本体マーカーの確定` へ判定根拠を渡す。 |
+| 本体の整理（`@skill:galgame-media-archive`） | 作品内の媒体・付属資料・シリアルの該当する保存先を渡し、同梱物を確認する。本体整理時は `game.unfound`・`game.notRequired` も解決し、棚卸しと必要な検索の後に `@skill:galgame-media-archive#本体マーカーの確定` へ判定根拠を渡す。 |
 | 本体の検索（`@skill:galgame-release-search`） | 検索依頼、または本体収集で不足・破損がある版だけを調べる。本体収集不要の版は自動検索しない。 |
 | 公式資料（`@skill:galgame-official-archive`） | 公式BONUSと特典情報を確認する。公式WEB音声の取得は明示依頼時のみ。パッチの配布情報を引き継ぐ。 |
 | 音声の整理（`@skill:galgame-audio-organizer`） | この整理先では個別の下位分類を指定せず、`audio.main` と `audio.other` の両方に同じ音声保存先を渡す。WEB配信・ライブなども同じ場所にまとめる。音声付属のBK等は商品と一緒に置く。 |

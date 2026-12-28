@@ -10,7 +10,7 @@
 
 Follow [site access](_shared/references/site-access.md) before online searches, including age confirmation, adult filters and sold-out listings. Track [progress and resumption](_shared/references/investigation-progress.md) across works and sites.
 
-Use the [reporting rules](_shared/references/organization-report.md) for collection jobs and standalone research. Login checks, backup operations and tool maintenance use their own results. Keep private reports, share links, passwords and generated pages outside the repository. Only the login tools may store site sessions in their ignored local folders. Keep credentials and site sessions out of progress records.
+Use the [reporting rules](_shared/references/organization-report.md) for collection jobs and standalone research. Login checks, backup operations and tool maintenance use their own results. Keep private reports, share links, passwords and generated pages outside the repository. Only the login tools may store site sessions in their ignored local folders. Keep credentials and site sessions out of progress records. Never include product key values or serial card images in reports, indexes, logs or Git.
 
 ## Final checks
 
@@ -40,6 +40,10 @@ The organizer resolves the selected layout once. Map its paths to the receiving 
 - **Omitted.** For a delegated task, use a declared fallback in the supplied destinations, if any. Otherwise return the missing item to the organizer for resolution. Only the organizer or a standalone invocation may choose a default from the selected layout. Leave unused destinations unset.
 
 Apply these rules to each item in `destinations`. An explicit path or `deferred` takes priority over any collection default for that item.
+
+## Boxed sets
+
+Preserve the complete set. Keep verified [boxed-set copies](organizer/galgame-regular-organizer/references/collection-box.md) and their developer-level counterparts even when their hashes match. Apply deduplication within each destination.
 
 ## Original release archives
 

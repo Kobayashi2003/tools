@@ -7,7 +7,7 @@ description: ギャルゲーの公式BONUSを収集する。公式WEB音声の�
 
 ## 入力
 
-- `destinations` — BONUSの用途別保存先。`bonus.byPurpose`（用途別）、`bonus.movies`（単独映像）、`bonus.flyers`（フライヤー）、`bonus.shopExtras`（店舗特典）、`mixedContent`（複合特典）のうち対象だけを渡す。値は絶対ディレクトリ、`{purpose}` を含む絶対パスのテンプレート、または `deferred`。保存先の共通ルール（`@skills/AGENTS.md#destination-parameters`）を項目ごとに適用する。
+- `destinations` — BONUSの用途別保存先。`bonus.byPurpose`（用途別）、`bonus.minigame`（付属ミニゲーム）、`bonus.movies`（単独映像）、`bonus.flyers`（フライヤー）、`bonus.shopExtras`（店舗特典）、`mixedContent`（複合特典）のうち対象だけを渡す。値は絶対ディレクトリ、`{purpose}` または特典名の `{title}` を含む絶対パスのテンプレート、または `deferred`。保存先の共通ルール（`@skills/AGENTS.md#destination-parameters`）を項目ごとに適用する。
 
 ## 対象
 
@@ -36,6 +36,7 @@ description: ギャルゲーの公式BONUSを収集する。公式WEB音声の�
 
 ## BONUSを配置する
 
+- 本編の付属ミニゲーム・おまけシナリオは親作品の `bonus.minigame` に特典名で一式を置く。専用ディスクの組や公式配布ファイルを保つ。複合盤に収録されたものは盤を分割しない。独立発売の作品と区別し、帰属不明なら保留する。
 - `destinations` から資料の種類に合うパスを使い、テンプレートには確認済みの用途を当てはめる。元ファイル名を基本とし、識別に必要な階層を保つ。既存のOP・EDは現在の配置を維持する。
 - 特典は内容を確認し、音声を主体とする商品と、独立した内容を含む複合セットを区別する。複合セットは一式を保ち、指定の複合特典保存先を使うか、取得済み資料を後続工程に渡す。
 - 既存ファイルを保持し、配置後にSHA-256を照合する。展開内容を整理した原本は 元圧縮ファイルの共通ルール（`@skills/AGENTS.md#original-release-archives`）に従って保管する。引き継ぎが必要なファイルは受け渡しまで保持し、作業済みの仮ファイルを片付ける。

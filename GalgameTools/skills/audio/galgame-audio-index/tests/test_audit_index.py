@@ -28,6 +28,12 @@ class AuditIndex(unittest.TestCase):
         self.source.write_text(json.dumps(self.data), "utf-8")
         return build(self.source, self.root)
 
+    def test_box_inventory_cannot_duplicate_developer_markers(self):
+        self.generate()
+        box = dict(scope="box-album", markers=[{"path": "ALBUM/OST.txt"}], issues=[])
+        with self.assertRaisesRegex(ValueError, "BOX album"):
+            audit(self.data, self.root, self.root, inventories=[box])
+
     def test_scope_limits_local_checks_but_compares_complete_page(self):
         other = dict(self.entry, id="b", company="Other", localPath="missing.txt")
         image = self.root / "other.jpg"

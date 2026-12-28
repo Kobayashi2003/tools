@@ -63,6 +63,32 @@ class PathTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.paths.resolve("audio.artwork.single", base=self.base, artworkStem="Disc", extension="jpg/other")
 
+    def test_box_member_is_one_component_below_the_category(self):
+        for key, tail in {
+            "gameDisc.directory": "GAME_DISC/A／B",
+            "gameDisc.materials": "GAME_DISC/A／B/{discMaterialTypes}",
+            "gameFiles.directory": "GAME_FILES/A／B",
+            "patch.update": "PATCH/A／B",
+            "patch.updatePackage": "PATCH/A／B/{patchPackageName}",
+            "patch.crackNumbered": "PATCH_CRACK/A／B/crack{number}",
+            "patch.uncensored": "PATCH_UNCENSORED/A／B/uncensored patch{methodSuffix}",
+        }.items():
+            with self.subTest(key=key):
+                self.assertEqual(self.paths.resolve(key, base=self.base, member="A/B"), self.base / tail)
+        self.assertEqual(self.paths.resolve("patch.crack", base=self.base), self.base / "PATCH_CRACK/crack")
+        with self.assertRaises(ValueError):
+            self.paths.resolve("game.serial", base=self.base, member="test")
+        for bad in ("", "..", "A.", "CON"):
+            with self.assertRaises(ValueError):
+                self.paths.resolve("patch.crack", base=self.base, member=bad)
+
+    def test_serial_and_minigame_paths(self):
+        self.assertEqual(self.paths.resolve("game.serial", base=self.base), self.base / "SERIAL.txt")
+        self.assertEqual(self.paths.resolve("gameDisc.serialCard", base=self.base),
+                         self.base / "GAME_DISC/シリアルカード")
+        self.assertEqual(self.paths.resolve("bonus.minigame", base=self.base, title="X:Y"),
+                         self.base / "BONUS/ミニゲーム/X：Y")
+
     def test_invalid_paths(self):
         for bad in ("", ".", "relative", self.base / ".."):
             with self.assertRaises(ValueError):

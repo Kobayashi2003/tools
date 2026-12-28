@@ -125,6 +125,8 @@ def audit(data, folder, base=None, inventories=(), *, developers=None):
             seen[identity] = key
 
     for report in inventories:
+        if report.get("scope") == "box-album":
+            raise ValueError("Use the developer inventory for the index, not a BOX album inventory")
         for marker in report["markers"]:
             if canonical(Path(marker["path"])) not in indexed:
                 issue("marker-outside-index", "", marker["path"])

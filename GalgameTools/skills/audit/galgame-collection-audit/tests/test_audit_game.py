@@ -21,8 +21,8 @@ class AuditTests(unittest.TestCase):
         self.game = self.root / "A+B/1. ゲーム - PC/[240229] Title"
         self.game.mkdir(parents=True)
 
-    def check_game(self, root=None, *, nukige=False):
-        result = run("A+B", [root or self.game], nukige, self.config)
+    def check_game(self, root=None, *, nukige=False, box=False):
+        result = run("A+B", [root or self.game], nukige, self.config, box=box)
         self.assertEqual(result["games"][0]["blocked"], [])
         return result["games"][0]["issues"]
 
@@ -89,6 +89,18 @@ class AuditTests(unittest.TestCase):
         (disc / "レーベル・マニュアル/data").touch()
         self.assertEqual(self.check_game()[0]["detail"], "マニュアル・レーベル")
 
+    def test_disc_title_containing_a_material_word_still_counts_as_media(self):
+        disc = self.game / "GAME_DISC/Disc 01「恋のマニュアル」"
+        disc.mkdir(parents=True)
+        (disc / "disc.iso").write_bytes(b"image")
+        self.assertEqual(self.check_game(box=True), [])
+        scans = self.game / "GAME_DISC/レーベル＆ジャケット"
+        scans.mkdir()
+        (scans / "cover.jpg").write_bytes(b"scan")
+        issues = self.check_game(box=True)
+        self.assertEqual([(i["code"], i["detail"]) for i in issues],
+                         [("disc-material-name", "レーベル・ジャケット")])
+
     def test_packages_and_save_wrapper(self):
         for folder in ("PATCH_CRACK/crack1", "PATCH_CRACK/crack2", "PATCH_UNCENSORED/uncensored patch 1 (AI)",
                        "PATCH_UNCENSORED/uncensored patch 2 (Hand Drawn)", "SAVE_FULL/abc"):
@@ -104,6 +116,93 @@ class AuditTests(unittest.TestCase):
         (self.game / "PATCH_UNCENSORED/uncensored patch 2").mkdir()
         self.assertEqual({x["code"] for x in self.check_game()},
                          {"loose-patch", "patch-name", "check-save-wrapper", "duplicate-patch-number", "empty-directory"})
+
+    def test_box_mode_checks_members_without_relaxing_regular_layout(self):
+        (self.game / "GAME_UNFOUND.txt").touch()
+        for name in ("ALBUM", "SPECIAL", "PATCH_CRACK/crack", "PATCH_CRACK/A/crack",
+                     "PATCH_CRACK/B/crack1", "PATCH_CRACK/B/crack2",
+                     "PATCH_UNCENSORED/A/uncensored patch (AI)"):
+            folder = self.game / name
+            folder.mkdir(parents=True)
+            (folder / "data").write_bytes(b"x")
+        (self.game / "PATCH_CRACK/A/crack/data.bak").write_bytes(b"backup")
+        self.assertEqual(self.check_game(box=True), [])
+        self.assertEqual({x["code"] for x in self.check_game()}, {"check-placement", "patch-name"})
+        (self.game / "PATCH_CRACK/A/crack1").mkdir()
+        (self.game / "PATCH_CRACK/B/extra/crack").mkdir(parents=True)
+        self.assertCountEqual([x["code"] for x in self.check_game(box=True)],
+                              ["mixed-patch-numbering", "empty-directory", "patch-name"])
+        with self.assertRaises(ValueError):
+            self.check_game(box=True, nukige=True)
+
+    def test_serial_is_metadata_only(self):
+        (self.game / "GAME_UNFOUND.txt").touch()
+        serial = self.game / "SERIAL.txt"
+        serial.write_text("private-sample", encoding="utf8")
+        layout = layout_paths()
+        with patch.object(Path, "open", side_effect=AssertionError("unexpected read")):
+            report = audit_game(self.game, "A+B", False, layout)
+        self.assertEqual(report["issues"], [])
+        self.assertNotIn("private-sample", json.dumps(report))
+        serial.write_bytes(b"")
+        self.assertEqual(self.check_game()[0]["code"], "invalid-serial-file")
+        serial.unlink()
+        serial.mkdir()
+        self.assertEqual(self.check_game()[0]["code"], "invalid-serial-file")
+        serial.rmdir()
+        (self.game / "PATCH_CRACK/serial").mkdir(parents=True)
+        self.assertEqual(self.check_game()[0]["code"], "check-serial-location")
+
+    def test_serial_card_is_not_game_media(self):
+        card = self.game / "GAME_DISC/シリアルカード"
+        card.mkdir(parents=True)
+        (card / "card.jpg").write_bytes(b"x")
+        for marker in ("GAME_UNFOUND.txt", "GAME_NOT_REQUIRED.txt"):
+            (self.game / marker).touch()
+            self.assertEqual(self.check_game(), [])
+            (self.game / marker).unlink()
+        (self.game / "GAME_FILES").mkdir()
+        (self.game / "GAME_FILES/game.exe").write_bytes(b"x")
+        self.assertEqual(self.check_game(), [])
+
+    def test_minigame_is_separate_from_game_media(self):
+        base = self.game / "BONUS/ミニゲーム"
+        (base / "Name").mkdir(parents=True)
+        (base / "Name/sample.iso").write_bytes(b"x")
+        self.assertEqual(self.check_game()[0]["code"], "missing-game-marker")
+        (self.game / "GAME_UNFOUND.txt").touch()
+        self.assertEqual(self.check_game(), [])
+        (base / "misplaced.zip").touch()
+        self.assertEqual(self.check_game()[0]["code"], "missing-subfolder")
+
+    def test_redundant_label_and_possible_minigame_need_review(self):
+        (self.game / "GAME_UNFOUND.txt").touch()
+        game = self.game.rename(self.game.with_name("[240229] [A+B] Title"))
+        self.assertEqual(self.check_game(game)[0]["code"], "check-developer-prefix")
+        game = game.rename(game.with_name("[240229] A+B Anniversary BOX"))
+        self.assertEqual(self.check_game(game, box=True), [])
+        game = game.rename(game.with_name("[240229] 「Title」 ミニゲーム「Mini」"))
+        self.assertEqual(self.check_game(game)[0]["code"], "check-minigame")
+
+    def test_empty_runtime_path_is_not_an_empty_collection_folder(self):
+        (self.game / "GAME_FILES/UserData").mkdir(parents=True)
+        (self.game / "GAME_FILES/game.exe").write_bytes(b"x")
+        self.assertEqual(self.check_game(), [])
+        (self.game / "PATCH_CRACK").mkdir()
+        self.assertEqual(self.check_game()[0]["code"], "empty-directory")
+
+    def test_backup_is_a_companion_and_not_a_second_patch(self):
+        patch_dir = self.game / "PATCH_CRACK/crack"
+        patch_dir.mkdir(parents=True)
+        (patch_dir / "game.exe.bak").write_bytes(b"original")
+        (self.game / "GAME_DISC").mkdir()
+        (self.game / "GAME_DISC/title.mdx").write_bytes(b"image")
+        self.assertEqual([x["code"] for x in self.check_game()], ["check-backup-only"])
+        (patch_dir / "game.exe").write_bytes(b"patch")
+        self.assertEqual(self.check_game(), [])
+        (self.game / "PATCH").mkdir()
+        (self.game / "PATCH/SERIAL.txt").write_bytes(b"private-sample")
+        self.assertEqual(self.check_game()[0]["code"], "check-serial-location")
 
     def test_marker_lifecycle(self):
         (self.game / "BONUS/art").mkdir(parents=True)
