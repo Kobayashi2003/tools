@@ -29,7 +29,7 @@ class RoundTrip(unittest.TestCase):
             script = Path(__file__).resolve().parents[1] / 'scripts/backup.py'
 
             def run(*args, success=True):
-                scope = ['--producer', 'Test'] if '--item' in args else ['--all']
+                scope = ['--developer', 'Test'] if '--item' in args else ['--all']
                 result = subprocess.run([sys.executable, '-B', '-X', 'utf8', script,
                                          '--target', dest, '--source', source, *args, *scope],
                                         capture_output=True)
@@ -82,6 +82,20 @@ class RoundTrip(unittest.TestCase):
             run('verify', success=False)
             run('run', success=False)
             self.assertEqual(archive.read_bytes(), b'invalid')
+
+    def test_developer_name_conversion_and_collisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            album = root / "A／B" / layout()[0]["audio.main"]
+            album.mkdir(parents=True)
+            (album / "「作品」.txt").touch()
+            cmd = [sys.executable, "-B", "-X", "utf8", Path(__file__).resolve().parents[1] / "scripts/backup.py",
+                   "estimate", "--source", root, "--developer", "A/B"]
+            result = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(b"1 markers", result.stdout)
+            result = subprocess.run(cmd + ["A／B"], capture_output=True)
+            self.assertIn(b"collide", result.stderr)
 
     def test_empty_marker_scan_still_reports_existing_backups(self):
         with tempfile.TemporaryDirectory() as tmp:

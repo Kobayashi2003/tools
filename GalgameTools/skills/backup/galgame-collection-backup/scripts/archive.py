@@ -1,4 +1,5 @@
 """RAR creation, recovery record checks and content verification."""
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -74,6 +75,7 @@ def extract(args, archive, record, folder):
         raise ValueError(f'Content mismatch: {archive}')
 
 
+@contextmanager
 def package(args, p, files, record, out, old):
     total = sum(x.st_size for x in files.values())
     if shutil.disk_usage(args.temp).free < total * (2.1 + record['recovery']/100):
@@ -98,4 +100,4 @@ def package(args, p, files, record, out, old):
         record['bytes'] = stage.stat().st_size
         if old and out.exists() and sha(out) != old['sha256']:
             raise ValueError(f'Backup changed: {out}')
-        os.replace(stage, out)
+        yield stage

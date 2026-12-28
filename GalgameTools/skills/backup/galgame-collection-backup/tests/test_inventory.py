@@ -5,11 +5,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from inventory import inventory, layout
-from manifest import current
+from manifest import current, publish, safe
+from unittest.mock import patch
 
 
 class Boundaries(unittest.TestCase):
-    def test_isolated_producers(self):
+    def test_isolated_developers(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             main = layout()[0]['audio.main']
@@ -27,11 +28,35 @@ class Boundaries(unittest.TestCase):
             self.assertEqual([row[1].parts[0] for row in rows], ['Good', 'Good'])
             self.assertEqual(sum(row[3] for row in rows), 1)
 
-    def test_ambiguous_legacy_manifest(self):
+    def test_catalog_failure_rolls_back_payload_and_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out, stage, file = root / "a.rar", root / "stage", root / "A.json"
+            stage.write_bytes(b"new")
+            file.write_text("{}", "utf8")
+            for exists in (False, True):
+                if exists:
+                    out.write_bytes(b"old")
+                old = {out.name: {"source": "a"}} if exists else {}
+                data = old.copy()
+                with patch.object(Path, "replace", side_effect=OSError("busy")), self.assertRaises(OSError):
+                    publish(file, data, out.name, dict(source="a", bytes=3), stage, out)
+                self.assertEqual(data, old)
+                self.assertEqual(out.read_bytes() if out.exists() else None, b"old" if exists else None)
+                self.assertEqual(stage.read_bytes(), b"new")
+                self.assertEqual(file.read_text("utf8"), "{}")
+                self.assertEqual(set(root.iterdir()), {file, stage, out} if exists else {file, stage})
+
+    def test_manifest_cannot_escape_the_target(self):
+        for bad in ("../parent", "x/.. /parent", "C:/outside", "x/CON.txt", "x/file:stream"):
+            with self.assertRaises(ValueError):
+                safe(Path.cwd(), bad)
+
+    def test_ambiguous_manifest(self):
         with self.assertRaises(ValueError):
             current({'one': {'source': 'Album'}, 'two': {'source': 'Album'}})
 
-    def test_only_markers_keeps_legacy_names_and_skips_media(self):
+    def test_marker_backup_keeps_extensionless_names_and_skips_media(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             main = root / "Sample" / layout()[0]["audio.main"]
@@ -49,7 +74,7 @@ class Boundaries(unittest.TestCase):
     def test_distinct_formats_cannot_claim_one_restore_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             roots = [Path(tmp) / "One", Path(tmp) / "Two"]
-            for root, extension in zip(roots, ["wav", "flac"]):
+            for root, extension in zip(roots, ["wav", "flac"], strict=True):
                 album = root / "Sample" / layout()[0]["audio.main"] / "[240101]「Album」"
                 album.mkdir(parents=True)
                 (album / ("track." + extension)).write_bytes(b"track")
@@ -57,10 +82,10 @@ class Boundaries(unittest.TestCase):
             self.assertEqual(rows, [])
             self.assertIn("Restore path collision", issues[0])
 
-    def test_windows_producer_case_conflict_is_isolated(self):
+    def test_windows_developer_case_conflict_is_isolated(self):
         with tempfile.TemporaryDirectory() as tmp:
             roots = [Path(tmp) / "One", Path(tmp) / "Two"]
-            for root, name in zip(roots, ["Sample", "SAMPLE"]):
+            for root, name in zip(roots, ["Sample", "SAMPLE"], strict=True):
                 folder = root / name / layout()[0]["audio.main"]
                 folder.mkdir(parents=True)
                 (folder / ("「" + name + "」.txt")).touch()
@@ -68,4 +93,4 @@ class Boundaries(unittest.TestCase):
                 with self.subTest(selected=selected):
                     rows, issues, empty = inventory(roots, selected)
                     self.assertEqual(rows, [])
-                    self.assertIn("Producer name collision", issues[0])
+                    self.assertIn("Developer name collision", issues[0])

@@ -6,8 +6,7 @@ import os
 import re
 import sys
 
-SKILLS_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "_shared" / "scripts" / "paths.py").is_file())
-sys.path.insert(0, str(SKILLS_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from _shared.scripts.paths import layout_paths
 from _shared.scripts.collection_files import IMAGES as IMAGE, PRODUCT, marker_kind
 
@@ -47,15 +46,15 @@ def is_marker(p):
     raise ValueError(f'Confirm loose file: {p}')
 
 
-def categories(producer, paths, sub, errors):
+def categories(developer, paths, sub, errors):
     result = []
-    for d in children(producer):
-        rel = d.relative_to(producer)
+    for d in children(developer):
+        rel = d.relative_to(developer)
         if rel not in paths.values() or not d.is_dir():
             continue
         if rel == paths['audio.other']:
             for x in children(d):
-                if x.is_dir() and x.relative_to(producer) in sub:
+                if x.is_dir() and x.relative_to(developer) in sub:
                     result.append((x, False))
                 else:
                     errors.append(f'Check category: {x}')
@@ -65,8 +64,8 @@ def categories(producer, paths, sub, errors):
             for item in children(d):
                 if item.is_dir() and not PRODUCT.match(item.name):
                     errors.append(f'Confirm product boundary: {item}')
-    if not result and any(children(producer)):
-        errors.append(f'No standard categories: {producer}')
+    if not result and any(children(developer)):
+        errors.append(f'No standard categories: {developer}')
     return result
 
 
@@ -115,17 +114,17 @@ def inventory(roots, selected, only_markers=False):
     missing = set(selected)
     rows, errors, empty = [], [], []
     for root in roots:
-        for producer in root.iterdir():
-            key = producer.name.casefold()
+        for developer in root.iterdir():
+            key = developer.name.casefold()
             if selected_keys and key not in selected_keys:
                 continue
-            if producer.is_dir():
-                missing.discard(producer.name)
-                groups.setdefault(key, []).append(producer)
-    for producers in groups.values():
-        name = producers[0].name
-        if any(p.name != name for p in producers):
-            errors.append(f"Producer name collision: {', '.join(map(str, producers))}")
+            if developer.is_dir():
+                missing.discard(developer.name)
+                groups.setdefault(key, []).append(developer)
+    for developers in groups.values():
+        name = developers[0].name
+        if any(p.name != name for p in developers):
+            errors.append(f"Developer name collision: {', '.join(map(str, developers))}")
             continue
         if selected and name not in selected:
             continue
@@ -134,13 +133,13 @@ def inventory(roots, selected, only_markers=False):
         seen = set()
         sources = {}
         try:
-            for producer in producers:
-                folders = categories(check(producer), paths, sub, issues)
+            for developer in developers:
+                folders = categories(check(developer), paths, sub, issues)
                 if issues:
                     break
                 for d, art in folders:
                     for p in children(d):
-                        rel = p.relative_to(producer.parent)
+                        rel = p.relative_to(developer.parent)
                         marker = is_marker(p)
                         if only_markers and not marker:
                             continue
@@ -174,5 +173,5 @@ def inventory(roots, selected, only_markers=False):
         elif len(rows) == start:
             empty.append(name)
     if missing:
-        errors.append(f'Producer not found: {missing}')
+        errors.append(f'Developer not found: {missing}')
     return rows, errors, empty

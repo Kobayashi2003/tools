@@ -10,8 +10,9 @@ import shutil
 import subprocess
 import tempfile
 from inventory import inventory, check
+from _shared.scripts.paths import filename, relative
 from archive import sha, snapshot, rar, extract, package, preflight, check_recovery
-from manifest import safe, write_json, activate, current as active_versions
+from manifest import safe, publish, current as active_versions
 
 
 @contextmanager
@@ -39,18 +40,20 @@ def process(args, rows, empty):
         grouped.setdefault(row[1].parts[0], []).append(row)
     if args.command in ('verify', 'restore'):
         grouped = {p.stem: [] for p in args.manifests.glob('*.json')
-                   if not args.producer or p.stem in args.producer}
-        if set(args.producer or []) - grouped.keys() or not grouped:
-            raise ValueError('Missing producer manifest')
+                   if not args.developer or p.stem in args.developer}
+        if set(args.developer or []) - grouped.keys() or not grouped:
+            raise ValueError('Missing developer manifest')
     failures = 0
     output_created = False
-    for producer, items in grouped.items():
-        file = check(args.manifests / (producer + '.json'))
+    for developer, items in grouped.items():
+        file = check(args.manifests / (developer + '.json'))
         try:
+            if file.with_suffix('.pending').exists() or file.with_suffix('.previous').exists():
+                raise ValueError(f'Interrupted backup, inspect before continuing: {file}')
             data = json.loads(file.read_text('utf8')) if file.exists() else {}
             active = active_versions(data)
         except (ValueError, KeyError, OSError, TypeError, AttributeError) as e:
-            report('ERROR', producer, e)
+            report('ERROR', developer, e)
             failures += 1
             continue
         stats = Counter()
@@ -119,9 +122,8 @@ def process(args, rows, empty):
                 action = 'update' if old else 'new'
                 report(f'[{index}/{len(items)}]', action, name)
                 if args.command == 'run':
-                    package(args, p, files, rec, out, old)
-                    activate(data, name, rec)
-                    write_json(file, data)
+                    with package(args, p, files, rec, out, old) as stage:
+                        publish(file, data, name, rec, stage, out)
                     stats['input_bytes'] += sum(st.st_size for st in files.values())
                     stats['output_bytes'] += rec['bytes']
                 stats[action] += 1
@@ -144,7 +146,7 @@ def process(args, rows, empty):
                     report('REVIEW retained', n)
                     stats['retained'] += 1
                     failures += 1
-        report(producer, dict(stats), 'free_bytes', shutil.disk_usage(args.target).free)
+        report(developer, dict(stats), 'free_bytes', shutil.disk_usage(args.target).free)
     return int(bool(failures))
 
 
@@ -160,24 +162,29 @@ def main():
     parser.add_argument('--placeholders-only', action='store_true')
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument('--all', action='store_true')
-    scope.add_argument('--producer', nargs='+')
+    scope.add_argument('--developer', nargs='+')
     parser.add_argument('--item', help='Source path relative to the collection root')
     a = parser.parse_args()
     errors = []
+    if a.developer:
+        names = [filename(name) for name in a.developer]
+        if len(set(map(str.casefold, names))) != len(names):
+            parser.error('Developer names collide on disk')
+        a.developer = names
     if a.item:
-        a.item = Path(a.item).as_posix()
-        if not a.producer or len(a.producer) != 1 or not a.item.startswith(a.producer[0] + '/'):
-            parser.error('--item requires one matching --producer')
+        a.item = Path(relative(a.item)).as_posix()
+        if not a.developer or len(a.developer) != 1 or not a.item.startswith(a.developer[0] + '/'):
+            parser.error('--item requires one matching --developer')
     if a.placeholders_only and a.command in ('verify', 'restore'):
         parser.error('--placeholders-only is for scanning or backup')
     if a.command in ('estimate', 'plan', 'run') and not a.source:
-        parser.error('Specify --source with the parent directory of the producers')
+        parser.error('Specify --source with the parent directory of the developers')
     roots = [p.resolve(strict=True) for p in (a.source or [])]
     rows, empty = [], []
     if a.command in ('plan','run','estimate'):
-        rows, errors, empty = inventory(roots, set(a.producer or []), a.placeholders_only)
-        for producer in empty:
-            report('EMPTY', producer)
+        rows, errors, empty = inventory(roots, set(a.developer or []), a.placeholders_only)
+        for developer in empty:
+            report('EMPTY', developer)
         if a.item:
             rows = [r for r in rows if r[1].as_posix() == a.item]
             if not rows:
@@ -189,10 +196,10 @@ def main():
         if not rows and (not empty or a.item):
             return int(bool(errors))
         if a.command == 'estimate':
-            for producer, count in sorted(Counter(r[1].parts[0] for r in rows).items()):
-                subset = [r for r in rows if r[1].parts[0] == producer]
+            for developer, count in sorted(Counter(r[1].parts[0] for r in rows).items()):
+                subset = [r for r in rows if r[1].parts[0] == developer]
                 markers = sum(r[3] for r in subset)
-                report(producer, count-markers, 'archives,', markers, 'markers,',
+                report(developer, count-markers, 'archives,', markers, 'markers,',
                       sum(t.st_size for r in subset for t in r[4].values()), 'bytes')
             return int(bool(errors))
     if not a.target or not a.target.is_dir():
@@ -239,4 +246,4 @@ if __name__ == '__main__':
         raise SystemExit(main())
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print('ERROR', error)
-        raise SystemExit(1)
+        raise SystemExit(1) from None

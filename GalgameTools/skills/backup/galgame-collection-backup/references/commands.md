@@ -8,16 +8,17 @@
 $source = 'X:/Collection'
 $target = 'Y:/Backup'
 python -B scripts/backup.py estimate --source $source --all
-python -B scripts/backup.py plan --source $source --producer SampleBrand --target $target
-python -B scripts/backup.py run --source $source --producer SampleBrand --target $target --recovery 5
-python -B scripts/backup.py run --source $source --producer SampleBrand --target $target --placeholders-only
+python -B scripts/backup.py plan --source $source --developer SampleBrand --target $target
+python -B scripts/backup.py run --source $source --developer SampleBrand --target $target --recovery 5
+python -B scripts/backup.py run --source $source --developer SampleBrand --target $target --placeholders-only
 python -B scripts/backup.py verify --target $target --all --full
-python -B scripts/backup.py restore --target $target --producer SampleBrand --output Z:/Restored
+python -B scripts/backup.py restore --target $target --developer SampleBrand --output Z:/Restored
 ```
 
 ## 実行手順
 
-- 単品の例は `--producer SampleBrand --item 'SampleBrand/2. 音声/[2505XX]「作品」'`。対象メーカーの分類は単品指定時も確認する。
+- `--developer` には開発元の原名を指定する。保存名への変換後に同名となる指定は保留する。`--item` は保存済みの相対パスをそのまま渡す。
+- 単品の例は `--developer SampleBrand --item 'SampleBrand/2. 音声/[2505XX]「作品」'`。対象メーカーの分類は単品指定時も確認する。
 - 見積もりは圧縮前のバイト数。保存先には書庫とリカバリレコードに加え、最大項目の圧縮・展開用の空き領域が必要。初回は既存の空ディレクトリを指定する。ディスクを初期化しない。
 - 差分判定には相対パス、サイズ、更新日時、リカバリレコードの割合を使う。`--full` は SHA-256 も比較する。書き込み時は書庫をテストし、リカバリレコードのフラグと展開内容を確認する。修復できる損傷の範囲は保証しない。
 - `verify` は旧版を含む登録済みファイルの SHA-256 と書庫を確認する。`--full` では一時展開した各ファイルも照合する。復元には信頼できる手元のバックアップだけを使う。同じ保存元パスに対し形式表記が変わった場合、復元対象は現行版のみ。旧台帳で現行版を特定できない場合は停止する。
