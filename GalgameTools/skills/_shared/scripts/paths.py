@@ -14,6 +14,22 @@ ROOT_PREFIX = re.compile(r"^\$\{roots\.(\w+)\}/")
 FIELD = re.compile(r"\{(\w+)\}")
 
 
+# Apply the same character map as convert-to-filename.ps1 to labels, never to paths.
+FULLWIDTH = str.maketrans(r'\/:*?"<>|', '＼／：＊？＂＜＞｜')
+RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)", re.I)
+LABELS = {"developer", "title", "productName", "purpose", "patchPackageName", "archiveName"}
+
+
+def filename_text(value):
+    """Convert a label before adding any prefix or extension."""
+    return re.sub(r"\r\n?|\n", "_", value).translate(FULLWIDTH)
+
+
+def filename(value):
+    """Return one complete, safe component, without touching the clipboard or disk."""
+    return relative(filename_text(value))
+
+
 def absolute(value):
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
@@ -23,7 +39,7 @@ def absolute(value):
 
 def relative(value):
     if (not value or PureWindowsPath(value).anchor or re.search(r'[\x00-\x1f:*?"<>|]', value)
-            or any(part in ("", ".", "..") or part.endswith((" ", "."))
+            or any(part in ("", ".", "..") or part.endswith((" ", ".")) or RESERVED.match(part)
                    for part in re.split(r"[\\/]", value))):
         raise ValueError(f"Unsafe relative path: {value!r}")
     return value
@@ -112,10 +128,15 @@ class Paths:
         if unknown:
             raise ValueError(f"Unknown fields for {key}: {sorted(unknown)}")
         for name, value in fields.items():
-            if (re.search(r"[/\\]", str(value)) or value is None
-                    or (value == "" and name not in ("methodSuffix", "markerPrefix"))):
+            if value is None or (value == "" and name not in ("methodSuffix", "markerPrefix")):
                 raise ValueError(f"Invalid filename field: {name}")
-        result = FIELD.sub(lambda m: str(fields.get(m[1], m[0])), template)
+            text = str(value)
+            if name in LABELS:
+                text = filename_text(text)
+            elif re.search(r"[/\\]", text):
+                raise ValueError(f"Unexpected separator in {name}")
+            fields[name] = text
+        result = FIELD.sub(lambda m: fields.get(m[1], m[0]), template)
         return parent / relative(result)
 
     def check_target(self, target):
@@ -137,10 +158,15 @@ def main():
     parser.add_argument("key", nargs="?", help="roots.NAME, layout key, @skills/file or @skill:name")
     parser.add_argument("--base", type=Path)
     parser.add_argument("--field", action="append", default=[], metavar="NAME=VALUE")
+    parser.add_argument("--filename", help="Convert a single file or folder name")
     parser.add_argument("--check-target", type=Path, help="Check an absolute destination against save.live")
     args = parser.parse_args()
     try:
-        if args.check_target:
+        if args.filename is not None:
+            if args.key or args.base or args.field or args.check_target:
+                parser.error("--filename takes only one name")
+            print(filename(args.filename))
+        elif args.check_target:
             if args.key or args.base or args.field:
                 parser.error("--check-target takes only a destination")
             print(paths.check_target(args.check_target))

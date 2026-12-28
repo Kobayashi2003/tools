@@ -17,5 +17,5 @@ def marker_kind(path, size):
         if suffix == 'txt':
             return 'text'
         if not suffix or path.name.endswith('」') or re.search(r'(?i)\bvol\.\d+$', path.name):
-            return 'legacy'
+            return 'extensionless'
     return None

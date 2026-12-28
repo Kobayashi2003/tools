@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from _shared.scripts.paths import Paths, SHARED, SKILLS_ROOT, resource, split_template
+from _shared.scripts.paths import Paths, SHARED, SKILLS_ROOT, filename, resource, split_template
 
 
 class PathTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class PathTests(unittest.TestCase):
             self.paths.root("collection")
 
     def test_partial_template_and_explicit_parent(self):
-        path = self.paths.resolve("pcGamePathTemplate", base=self.base, publisher="戯画")
+        path = self.paths.resolve("pcGamePathTemplate", base=self.base, developer="戯画")
         self.assertEqual(path.relative_to(self.base).parts[0], "戯画")
         self.assertEqual(path.name, "[{releaseDateYYMMDD}] {title}")
         self.assertFalse(path.exists())
@@ -40,15 +40,38 @@ class PathTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.paths.resolve("audio.main")
 
+    def test_developer_is_shared_by_both_game_layouts(self):
+        fields = dict(developer="リドルソフト", releaseDateYYMMDD="011122", title="Title")
+        folder = self.paths.resolve("developerPath", base=self.base, developer=fields["developer"])
+        regular = self.paths.resolve("pcGamePathTemplate", base=self.base, **fields)
+        flat = self.paths.resolve("nukige.game", base=self.base, **fields)
+        self.assertEqual(regular, folder / "1. ゲーム - PC/[011122] Title")
+        self.assertEqual(flat, self.base / "[リドルソフト][011122] Title")
+
+    def test_convert_names_once_at_the_storage_boundary(self):
+        raw = 'A\\B/C:D*E?F"G<H>I|J\r\n1\r2\n3'
+        disk = 'A＼B／C：D＊E？F＂G＜H＞I｜J_1_2_3'
+        self.assertEqual(filename(raw), disk)
+        self.assertEqual(filename(disk), disk)
+        fields = dict(base=self.base, developer="A/B", title="X:Y?", releaseDateYYMMDD="260101")
+        self.assertEqual(self.paths.resolve("pcGamePathTemplate", **fields),
+                         self.base / "A／B/1. ゲーム - PC/[260101] X：Y？")
+        self.assertEqual(self.paths.resolve("nukige.game", **fields), self.base / "[A／B][260101] X：Y？")
+        self.assertEqual(self.paths.resolve("audio.placeholder", base=self.base,
+                                           markerPrefix="## ", productName="A*B", extension="jpg"),
+                         self.base / "## A＊B.jpg")
+        with self.assertRaises(ValueError):
+            self.paths.resolve("audio.artwork.single", base=self.base, artworkStem="Disc", extension="jpg/other")
+
     def test_invalid_paths(self):
         for bad in ("", ".", "relative", self.base / ".."):
             with self.assertRaises(ValueError):
-                self.paths.resolve("publisherPath", base=bad)
-        for bad in ("..", "", "x/y", "a\\b", "x:stream", "a\nb", "x.", "x "):
+                self.paths.resolve("developerPath", base=bad)
+        for bad in ("..", "", "x.", "x ", "con", "COM¹.zip", "LPT2", "AUX .txt", "x\x07b"):
             with self.assertRaises(ValueError):
-                self.paths.resolve("publisherPath", base=self.base, publisher=bad)
+                self.paths.resolve("developerPath", base=self.base, developer=bad)
         with self.assertRaises(ValueError):
-            self.paths.resolve("publisherPath", base=self.base, unknown="x")
+            self.paths.resolve("developerPath", base=self.base, unknown="x")
         for bad in ("${roots.unknown}/a", "x/${roots.collection}", "{broken", "../a"):
             with self.assertRaises(ValueError):
                 split_template(bad)

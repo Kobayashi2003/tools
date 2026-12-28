@@ -35,7 +35,7 @@ class CollectionAudit(unittest.TestCase):
         self.assertEqual(len(data["markers"]), 4)
         self.assertEqual(data["media"][0]["audioFiles"], 1)
         self.assertEqual({x["code"] for x in data["issues"]}, {
-            "same-image", "duplicate-marker", "marker-and-media", "legacy-marker", "single-image-in-bk"})
+            "same-image", "duplicate-marker", "marker-and-media", "nonstandard-marker", "single-image-in-bk"})
         self.assertEqual(before, sorted(self.root.rglob("*")))
         self.assertEqual(marker.read_bytes(), b"cover")
 
@@ -71,7 +71,7 @@ class CollectionAudit(unittest.TestCase):
 
     def test_nested_layout_scans_only_declared_branches(self):
         from unittest.mock import patch
-        paths = dict(layout_paths(), pcGamePathTemplate="{publisher}/Games/PC/{title}")
+        paths = dict(layout_paths(), pcGamePathTemplate="{developer}/Games/PC/{title}")
         paths["audio.main"] = "Music/Albums"
         (self.root / "Games/PC/Title").mkdir(parents=True)
         (self.root / "Games/PC/Title/「Not an album」.txt").touch()
@@ -83,7 +83,7 @@ class CollectionAudit(unittest.TestCase):
         self.assertEqual([Path(m["path"]).name for m in report["markers"]], ["「Album」.txt"])
         self.assertFalse(report["issues"])
 
-    def test_explicit_roots_need_no_publisher_layout(self):
+    def test_explicit_roots_need_no_developer_layout(self):
         from unittest.mock import patch
         (self.root / "「A」.txt").touch()
         with patch("audit_collection.layout_paths", side_effect=AssertionError("unnecessary lookup")):
