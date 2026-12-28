@@ -64,7 +64,6 @@ def probe(page):
 SITE = Site(
     key="pikpak",
     sign_in_url=DRIVE_URL,
-    profile_name="PikPak",
     owns_host=owns_host,
     probe=probe,
 )

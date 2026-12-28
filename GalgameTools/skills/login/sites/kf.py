@@ -1,13 +1,11 @@
 """ScarletMoon forum login verification."""
 
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from session import Site, probe_account_page
 
 FORUM_HOST = "bbs.kfpromax.com"
 FORUM_URL = f"https://{FORUM_HOST}/index.php"
-LEGACY_STORE = Path(__file__).resolve().parents[1] / "login-kf" / ".sessions" / "kf.dpapi"
 
 
 def owns_host(host):
@@ -30,8 +28,6 @@ def probe(page):
 SITE = Site(
     key="kf",
     sign_in_url=f"https://{FORUM_HOST}/login.php",
-    profile_name="KF",
     owns_host=owns_host,
     probe=probe,
-    legacy_store=LEGACY_STORE,
 )

@@ -35,7 +35,6 @@ def probe(page):
 SITE = Site(
     key="2dfan",
     sign_in_url=f"https://{TWO_D_FAN_HOST}/login",
-    profile_name="2DFan",
     owns_host=owns_host,
     probe=probe,
 )

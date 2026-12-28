@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import session
-from site_login import SITES
+from site_login import SITES, open_session
 from sites.pikpak import pikpak_files
 
 
@@ -26,9 +26,24 @@ class SessionChecks(unittest.TestCase):
                 with self.assertRaises(session.SessionError):
                     session.scoped_cookies(site, [dict(domain="example.org")])
 
+    def test_all_sites_use_their_own_cookie_store_and_probe(self):
+        for name, site in SITES.items():
+            chromium = MagicMock()
+            context = chromium.launch_persistent_context.return_value
+            cookies = [dict(name="fixture")]
+            with self.subTest(site=name), patch("session.load", return_value=cookies) as load, \
+                    patch("session.verified_page") as verify:
+                opened, page = open_session(chromium, name)
+                self.assertIs(opened, context)
+                self.assertIs(page, verify.return_value)
+                load.assert_called_once_with(site)
+                context.add_cookies.assert_called_once_with(cookies)
+                verify.assert_called_once_with(context, site)
+                context.close.assert_not_called()
+
     def test_failed_probe_never_persists_session(self):
         chromium = MagicMock()
-        context = chromium.launch.return_value.__enter__.return_value.new_context.return_value
+        context = chromium.launch_persistent_context.return_value
         site = SITES["pikpak"]
         cookie = dict(name="example", value="sample", domain="mypikpak.com")
         with patch("session.save") as save, patch("session.verified_page", side_effect=session.LoginNotVerified):

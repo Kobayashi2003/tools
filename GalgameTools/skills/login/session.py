@@ -21,10 +21,8 @@ COOKIE_KEYS = ("name", "value", "domain", "path", "expires", "httpOnly", "secure
 class Site:
     key: str
     sign_in_url: str
-    profile_name: str
     owns_host: Callable[[str], bool]
     probe: Callable[[Page], bool]
-    legacy_store: Path | None = None
 
 
 class SessionError(Exception):
@@ -102,8 +100,6 @@ def save(site, cookies):
 
 def load(site):
     path = cookie_store(site.key)
-    if not path.is_file() and site.legacy_store and site.legacy_store.is_file():
-        path = site.legacy_store
     if not path.is_file():
         raise SessionError(f"{site.key}: no saved cookies. Run refresh {site.key}.")
     return scoped_cookies(site, json.loads(protect(path.read_bytes(), False)))
@@ -150,20 +146,8 @@ def verified_page(context, site):
     return page
 
 
-def open_verified(browser, site, state=None):
-    """Open a new browser context using the site's cookies. The caller closes the context."""
-    cookies = load(site) if state is None else scoped_cookies(site, state)
-    context = browser.new_context(storage_state={"cookies": cookies, "origins": []})
-    try:
-        return context, verified_page(context, site)
-    except BaseException:
-        context.close()
-        raise
-
-
-def open_cookie_context(chromium, site):
-    """Open a disposable Chrome profile. Closing the context also closes Chrome."""
-    cookies = load(site)
+def open_session(chromium, site, cookies):
+    """Return the verified context and its page. The caller owns the context."""
     context = chromium.launch_persistent_context(
         "", channel="chrome", headless=False, timeout=20000, args=chrome_arguments(),
     )
@@ -192,18 +176,11 @@ def capture_profile_cookies(chromium, site, profile):
 
 
 def verify_and_save(chromium, site, cookies):
-    with chromium.launch(channel="chrome", headless=False) as browser:
-        context, _ = open_verified(browser, site, cookies)
-        try:
-            save(site, context.cookies())
-        finally:
-            context.close()
-
-
-def capture_legacy_session(chromium, site):
-    profile = Path(os.environ["LOCALAPPDATA"]) / "Codex" / "site-profiles" / site.profile_name
-    cookies = capture_profile_cookies(chromium, site, profile)
-    verify_and_save(chromium, site, cookies)
+    context, _ = open_session(chromium, site, cookies)
+    try:
+        save(site, context.cookies())
+    finally:
+        context.close()
 
 
 def refresh_session(chromium, site):
