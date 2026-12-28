@@ -96,6 +96,18 @@ def lookup(context, arg, operation):
         page.close()
 
 
+def batch(context, operation, args):
+    failed = False
+    for index, arg in enumerate(dict.fromkeys(args)):
+        if index:
+            time.sleep(1)
+        result = lookup(context, arg, operation)
+        failed |= "error" in result
+        result["checkedAt"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+    return int(failed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -104,17 +116,12 @@ def main():
     args = parser.parse_args()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome")
-        context = browser.new_context(accept_downloads=False)
-        operation = search if args.search else magnet
-        for index, arg in enumerate(dict.fromkeys(args.search or args.magnet)):
-            if index:
-                time.sleep(1)
-            result = lookup(context, arg, operation)
-            result["checkedAt"] = datetime.now().astimezone().isoformat(timespec="seconds")
-            print(json.dumps(result, ensure_ascii=False), flush=True)
-        context.close()
-        browser.close()
+        try:
+            with browser.new_context(accept_downloads=False) as context:
+                return batch(context, search if args.search else magnet, args.search or args.magnet)
+        finally:
+            browser.close()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

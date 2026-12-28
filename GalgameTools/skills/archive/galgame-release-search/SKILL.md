@@ -7,6 +7,8 @@ description: ゲーム本体の候補をGGBases優先、必要時に緋月で調
 
 対象作品・メーカー・発売版・必要な媒体、既存ファイルと不足分、利用者の指定経路を受け取る。本体の入手先は次の2経路だけ。指定がなければGGBasesから始める。調査の依頼では候補を列挙し、ゲームの選択、クライアントへの登録、本体のダウンロードは行わない。
 
+検索結果は上位へ返す。候補の有無で所持を判定したり、本体マーカーを変更したりしない。
+
 ## 1. GGBases
 
 - [GGBases](https://www.ggbases.com/) のタイトル検索 `/search.so?title=` に日本語原題を渡す。記号や副題の有無、略称、メーカー名、発売日、英題も必要に応じて試す。各検索の最終ページまで確認し、検索語、確認ページ数、途中で止まった位置を記録する。
@@ -16,7 +18,7 @@ description: ゲーム本体の候補をGGBases優先、必要時に緋月で調
 
 ### 検索ツール
 
-[ggbases.py](scripts/ggbases.py) をこのスキルのディレクトリから使う。ChromeとPlaywrightで公開画面を確認する。結果は検索語またはIDごとにJSON一行。出力を保存する場合はローカル作業領域を使う。
+[ggbases.py](scripts/ggbases.py) をこのスキルのディレクトリから使う。ChromeとPlaywrightで公開画面を確認する。結果は検索語またはIDごとにJSON一行。途中でエラーが出ても残りを処理し、未完があれば終了コード1を返す。`error` と `stoppedAt` を確認し、未完の検索を0件と扱わない。出力を保存する場合はローカル作業領域を使う。
 
 ```powershell
 uv run --no-project --with playwright python -X utf8 scripts/ggbases.py --search "原題" "別表記"

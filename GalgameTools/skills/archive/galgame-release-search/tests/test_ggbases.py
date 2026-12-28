@@ -1,5 +1,6 @@
 """Run the two lookup modes against local responses in isolated Chrome pages."""
 from pathlib import Path
+from unittest.mock import patch
 import sys
 import unittest
 from urllib.parse import parse_qs, urlsplit
@@ -44,6 +45,14 @@ class LookupTests(unittest.TestCase):
         self.context = browser.new_context(accept_downloads=False)
         self.addCleanup(self.context.close)
         self.context.route("**/*", respond)
+
+    def test_batch_reports_incomplete_after_processing_distinct_queries(self):
+        with patch("builtins.print") as output, patch("ggbases.time.sleep"):
+            result = ggbases.batch(self.context, ggbases.search, ["blocked", "empty", "empty"])
+            self.assertEqual(result, 1)
+            self.assertEqual(output.call_count, 2)
+            self.assertIn('"complete": true', output.call_args.args[0])
+            self.assertEqual(ggbases.batch(self.context, ggbases.search, ["empty"]), 0)
 
     def test_pages_and_missing_results(self):
         lookup = ggbases.lookup
