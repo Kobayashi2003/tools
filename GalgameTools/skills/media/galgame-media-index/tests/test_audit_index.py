@@ -34,6 +34,20 @@ class AuditIndex(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "BOX media"):
             audit(self.data, self.root, self.root, inventories=[box])
 
+    def test_private_rules_skip_local_checks_and_retain_complete_page(self):
+        local = self.root / "local"
+        (local / "overrides").mkdir(parents=True)
+        (local / "overrides/Sample.md").write_text('+++\npreserve=["2. 音声/Later"]\n+++', "utf8")
+        (local / "exclusions.toml").write_text('developers=["Skip"]', "utf8")
+        self.data["entries"].extend([
+            dict(self.entry, id="b", company="Skip", localPath="absent.txt"),
+            dict(self.entry, id="c", localPath="Sample/2. 音声/Later/missing.txt")])
+        self.generate()
+        report = audit(self.data, self.root, self.root, local=local)
+        self.assertEqual(report["listed"], 1)
+        self.assertEqual(report["skipped"], {"b": "excluded", "c": "preserved"})
+        self.assertFalse(report["issues"])
+
     def test_scope_limits_local_checks_but_compares_complete_page(self):
         other = dict(self.entry, id="b", company="Other", localPath="missing.txt")
         image = self.root / "other.jpg"

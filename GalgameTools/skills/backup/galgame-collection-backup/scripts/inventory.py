@@ -8,9 +8,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from _shared.scripts.paths import layout_paths
+from _shared.scripts.collection_rules import RuleBook, SKIP
 from _shared.scripts.collection_files import (
     AUDIO, DISC_FORMATS, IMAGES, PACKAGES, VIDEO,
-    marker_kind, media_sections, needs_product_review, unrecognized_media_root,
+    marker_kind, media_sections, needs_product_review, suspect_group, unrecognized_media_root,
 )
 
 
@@ -33,10 +34,6 @@ def check(p):
     return p
 
 
-def children(folder):
-    return [check(p) for p in sorted(folder.iterdir()) if p.name.lower() not in IGNORE]
-
-
 def is_marker(p):
     if not p.is_file():
         return False
@@ -48,47 +45,76 @@ def is_marker(p):
     raise ValueError(f'Confirm loose file: {p}')
 
 
-def categories(developer, paths, sub, errors):
-    result = []
-    for d in children(developer):
-        rel = d.relative_to(developer)
-        if rel not in paths.values() and unrecognized_media_root(d):
-            errors.append(f'Check media section: {d}')
-            continue
+def products(developer, paths, sub, rules):
+    """Walk grouping levels only. A product, including its nested payload, stays intact."""
+    def entries(folder):
+        for item in sorted(folder.iterdir()):
+            if item.name.lower() in IGNORE:
+                continue
+            role = rules.role(item.relative_to(developer))
+            if role not in SKIP:
+                yield check(item), role
+
+    def units(folder, art):
+        for item, role in entries(folder):
+            directory = item.is_dir()
+            if role != "default" and not directory:
+                raise ValueError(f'Expected a directory: {item}')
+            if role == "group":
+                yield from units(item, art)
+                continue
+            review = role != "product" and not art
+            if review and needs_product_review(item, directory):
+                raise ValueError(f'Confirm product boundary: {item}')
+            yield item, art, directory and review
+
+    found = any(rules.role(p) in SKIP for p in paths.values())
+    populated = False
+    for category, _ in entries(developer):
+        populated = True
+        rel = category.relative_to(developer)
         if rel not in paths.values():
+            if unrecognized_media_root(category):
+                raise ValueError(f'Check media section: {category}')
             continue
-        if not d.is_dir():
-            errors.append(f'Expected a category directory: {d}')
-            continue
+        found = True
+        if not category.is_dir():
+            raise ValueError(f'Expected a category directory: {category}')
         if rel == paths['audio.web']:
-            for x in children(d):
-                if x.is_dir() and x.relative_to(developer) in sub:
-                    result.append((x, False))
-                else:
-                    errors.append(f'Check category: {x}')
+            for branch, _ in entries(category):
+                if not branch.is_dir() or branch.relative_to(developer) not in sub:
+                    raise ValueError(f'Check category: {branch}')
+                yield from units(branch, False)
         else:
-            result.append((d, rel == paths['printMaterials']))
-    for folder, print_material in result:
-        if not print_material:
-            for item in children(folder):
-                if needs_product_review(item, item.is_dir()):
-                    errors.append(f'Confirm product boundary: {item}')
-    if not result and any(children(developer)):
-        errors.append(f'No standard categories: {developer}')
-    return result
+            yield from units(category, rel == paths['printMaterials'])
+    if not found and populated:
+        raise ValueError(f'No standard categories: {developer}')
 
 
-def walk(folder):
+def contents(folder):
     with os.scandir(folder) as entries:
         for entry in entries:
             path = folder / entry.name
             st = entry.stat(follow_symlinks=False)
             if getattr(st, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT or entry.is_symlink():
                 raise ValueError(f'Link requires review: {path}')
-            if entry.is_dir():
-                yield from walk(path)
-            else:
-                yield path, st
+            yield path, st
+
+
+def product_contents(folder):
+    entries = list(contents(folder))
+    if suspect_group((p, stat.S_ISDIR(st.st_mode), st.st_size) for p, st in entries):
+        raise ValueError(f'Confirm product boundary: {folder}')
+    return entries
+
+
+def walk(folder, *, review=False):
+    entries = product_contents(folder) if review else contents(folder)
+    for path, info in entries:
+        if stat.S_ISDIR(info.st_mode):
+            yield from walk(path)
+        else:
+            yield path, info
 
 
 def members(item):
@@ -116,7 +142,9 @@ def format_label(files, item, art):
     return '+'.join(x.upper() for x in labels) + ('+BK' if bk else '')
 
 
-def inventory(roots, selected, only_markers=False):
+def inventory(roots, selected, only_markers=False, *, local=None):
+    book = RuleBook(local)
+    skipped = {}
     paths, sub = layout()
     groups = {}
     selected_keys = {name.casefold() for name in selected}
@@ -142,38 +170,41 @@ def inventory(roots, selected, only_markers=False):
         seen = set()
         sources = {}
         try:
+            rules = book.for_developer(name)
+            if rules.excluded:
+                skipped[Path(name)] = "excluded"
+                continue
+            skipped.update({Path(name) / path: role for path, role in rules.roles.items() if role in SKIP})
             for developer in developers:
-                folders = categories(check(developer), paths, sub, issues)
-                if issues:
-                    break
-                for d, art in folders:
-                    for p in children(d):
-                        rel = p.relative_to(developer.parent)
-                        marker = is_marker(p)
-                        if only_markers and not marker:
-                            continue
-                        try:
-                            # Restore uses the original relative path regardless of the RAR format suffix.
-                            key = rel.as_posix().casefold()
-                            if key in sources:
-                                raise ValueError(f"Restore path collision: {sources[key]} and {p}")
-                            sources[key] = p
-                            files = dict(walk(p)) if p.is_dir() else {p: p.stat()}
-                            if not files:
-                                raise ValueError(f'Empty folder: {p}')
-                            dest = rel
-                            if not marker:
-                                label = format_label(files, p, art)
-                                stem = p.stem if p.is_file() else p.name
-                                dest = rel.with_name(f'{stem} ({label}).rar')
-                            if len(dest.name.encode('utf-16-le')) > 510:
-                                raise ValueError(f'Name too long: {dest}')
-                            if str(dest).casefold() in seen:
-                                raise ValueError(f'Destination collision: {dest}')
-                            seen.add(str(dest).casefold())
-                            rows.append((p, rel, dest, marker, files))
-                        except (ValueError, OSError) as e:
-                            issues.append(str(e))
+                for p, art, review in products(check(developer), paths, sub, rules):
+                    rel = p.relative_to(developer.parent)
+                    marker = is_marker(p)
+                    if only_markers and not marker:
+                        if review:
+                            product_contents(p)
+                        continue
+                    try:
+                        # Restore uses the original relative path regardless of the RAR format suffix.
+                        key = rel.as_posix().casefold()
+                        if key in sources:
+                            raise ValueError(f"Restore path collision: {sources[key]} and {p}")
+                        sources[key] = p
+                        files = dict(walk(p, review=review)) if p.is_dir() else {p: p.stat()}
+                        if not files:
+                            raise ValueError(f'Empty folder: {p}')
+                        dest = rel
+                        if not marker:
+                            label = format_label(files, p, art)
+                            stem = p.stem if p.is_file() else p.name
+                            dest = rel.with_name(f'{stem} ({label}).rar')
+                        if len(dest.name.encode('utf-16-le')) > 510:
+                            raise ValueError(f'Name too long: {dest}')
+                        if str(dest).casefold() in seen:
+                            raise ValueError(f'Destination collision: {dest}')
+                        seen.add(str(dest).casefold())
+                        rows.append((p, rel, dest, marker, files))
+                    except (ValueError, OSError) as e:
+                        issues.append(str(e))
         except (ValueError, OSError) as e:
             issues.append(str(e))
         if issues:
@@ -183,4 +214,4 @@ def inventory(roots, selected, only_markers=False):
             empty.append(name)
     if missing:
         errors.append(f'Developer not found: {missing}')
-    return rows, errors, empty
+    return rows, errors, empty, skipped

@@ -52,7 +52,7 @@ Local-only requests stay offline. The Archive and Media tables list calls betwee
 
 [galgame-collection-audit](audit/galgame-collection-audit/SKILL.md) checks the final layout against the selected edition and placement records. Regular and Nukige check individual works. Company checks the shared folders and consolidated index once. The audit reuses [media checks](media/references/audits.md) and reports exclusions separately from results.
 
-For local exceptions, create `audit/galgame-collection-audit/.local/exclusions.toml` with `developers = ["Sample Brand"]`. Git ignores the file. This setting affects only the final audit.
+[Private developer rules](_shared/layout/collection-overrides.md) apply across organization, audits and new backups. Keep whole-developer exclusions in `_shared/.local/exclusions.toml`. Use one [Markdown profile](_shared/layout/collection-overrides.example.md) per developer under `_shared/.local/overrides/` for special grouping, indivisible products and handling notes. Both locations stay out of Git.
 
 ### Archive
 
@@ -147,6 +147,7 @@ Use Python 3.11+ for the offline builder and audits. Backup requires Windows, Py
 | Operation | Entry point | Instructions |
 | --- | --- | --- |
 | Search titles and read the Magnet links for matching IDs | [ggbases.py](archive/galgame-release-search/scripts/ggbases.py) | [Candidate search](archive/galgame-release-search/SKILL.md#検索ツール) |
+| Resolve local scope, product boundaries and notes | [collection_rules.py](_shared/scripts/collection_rules.py) | [Private rules](_shared/layout/collection-overrides.md) |
 | Check game folders and developer exclusions | [audit_game.py](audit/galgame-collection-audit/scripts/audit_game.py) | [Collection audit](audit/galgame-collection-audit/SKILL.md#実行) |
 | Inspect local files and markers | [audit_collection.py](media/galgame-media-organizer/scripts/audit_collection.py) | [Read-only checks](media/references/audits.md) |
 | Compare the index with HTML, files and site evidence | [audit_index.py](media/galgame-media-index/scripts/audit_index.py) | [Read-only checks](media/references/audits.md) |

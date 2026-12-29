@@ -4,6 +4,8 @@ Python 3.11 以降。例は `skills/` から実行する。出力は標準出力
 
 ## 作品・メディア・マーカー
 
+`--developer` はローカル規則（`@skills/_shared/layout/collection-overrides.md`）の中間分類と商品単位を使う。`skipped` の維持・除外分は検査件数に含めない。`--games`、`--media`、`--box-media` は開発元を推測しない。事前にローカル規則で確認した対象内のパスだけを渡し、開発元指定と混ぜない。
+
 ```powershell
 python -B -X utf8 media/galgame-media-organizer/scripts/audit_collection.py --developer 'X:/Collection/Sample' | Set-Content -Encoding utf8 'X:/Work/inventory.json'
 python -B -X utf8 media/galgame-media-organizer/scripts/audit_collection.py --media 'Y:/Sample/ALBUM' --media 'Y:/Sample/SPECIAL'
@@ -18,6 +20,8 @@ python -B -X utf8 media/galgame-media-organizer/scripts/audit_collection.py --bo
 `unrecognized-media-root` は未対応の第2・第3分類。走査対象外にした場所を示し、旧配置の中身を未所持扱いしない。`invalid-category-path` は分類名の位置にある通常ファイル、`unrecognized-web-category` はWEB公開直下の未定義分類、`check-product-boundary` は分類直下で商品と断定できないフォルダや分離されたディスク付属ファイル。内容の調査を続け、商品単位を確認してからバックアップする。空のメディアファイルは実物に数えない。`check-disc-companion` は同名ディスクの関連ファイル欠落候補。確認結果に元の所在と欠品名を含める。
 
 ## 索引との照合
+
+対象内の開発元だけの棚卸し結果を渡す。`skipped` に示す項目は実物・画像・調査進捗の個別照合から外す。対象外の項目も索引全体の形式とHTMLの一致検査には含める。
 
 ```powershell
 python -B -X utf8 media/galgame-media-index/scripts/audit_index.py 'X:/Index/source.json' 'X:/Index' --base 'X:/Collection/Sample' --inventory 'X:/Work/inventory.json'

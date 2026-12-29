@@ -6,14 +6,12 @@ from pathlib import Path
 import re
 import stat
 import sys
-import tomllib
-import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from _shared.scripts.collection_files import DISC_DATA, IMAGES, missing_companions
+from _shared.scripts.collection_rules import RuleBook, SKIP
 from _shared.scripts.paths import FIELD, absolute, filename_text, layout_paths, undated_game, valid_game_date
 
-EXCLUSIONS = Path(__file__).resolve().parents[1] / ".local" / "exclusions.toml"
 MATERIALS = ("マニュアル", "レーベル", "ジャケット")
 DISC_SIDECARS = {".mds", ".ccd", ".sub", ".cue"}
 DISC_EXTENSIONS = DISC_SIDECARS | {"." + ext for ext in DISC_DATA}
@@ -24,22 +22,6 @@ FIELDS = {
     "number": r"(?P<number>[1-9][0-9]*)",
     "methodSuffix": r"(?: \(AI\)| \(Hand Drawn\))?",
 }
-
-
-def identity(name):
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("Expected a nonempty developer name")
-    return unicodedata.normalize("NFC", name.strip()).casefold()
-
-
-def exclusions(path):
-    try:
-        config = tomllib.loads(path.read_text("utf-8-sig"))
-    except FileNotFoundError:
-        return set()
-    if config.keys() != {"developers"} or not isinstance(config["developers"], list):
-        raise ValueError(f"Expected a developers array in {path}")
-    return {identity(name) for name in config["developers"]}
 
 
 def pattern(template, **literal):
@@ -347,21 +329,31 @@ def audit_game(root, developer, nukige, layout, *, box=False):
     return {"game": str(root), "media": audit.media, "issues": audit.issues, "blocked": audit.blocked}
 
 
-def run(developer, games, nukige, config, *, box=False):
-    if identity(developer) in exclusions(config):
-        return {"developer": developer, "status": "excluded", "games": []}
+def run(developer, games, nukige, local=None, *, box=False):
+    rules = RuleBook(local).for_developer(developer)
+    result = {"developer": developer, "games": [], "skipped": []}
+    if rules.excluded:
+        return dict(result, status="excluded")
     roots = dict.fromkeys(map(absolute, games))
     if not roots:
-        return {"developer": developer, "status": "eligible", "games": []}
+        return dict(result, status="eligible")
     layout = layout_paths()
-    reports = [audit_game(root, developer, nukige, layout, box=box) for root in roots]
+    reports = result["games"]
+    for root in roots:
+        role = "default" if nukige else rules.role_in_collection(developer, root)
+        if role in SKIP:
+            result["skipped"].append({"path": str(root), "role": role})
+            continue
+        reports.append(audit_game(root, developer, nukige, layout, box=box))
+    if not reports:
+        return dict(result, status="skipped")
     if any(r["blocked"] for r in reports):
         status = "blocked"
     elif any(r["issues"] for r in reports):
         status = "review"
     else:
         status = "checked"
-    return {"developer": developer, "status": status, "games": reports}
+    return dict(result, status=status)
 
 
 def main():
@@ -373,7 +365,7 @@ def main():
     parser.add_argument("games", type=Path, nargs="*", help="Absolute game directories. Omit to check eligibility only.")
     args = parser.parse_args()
     try:
-        result = run(args.developer, args.games, args.nukige, EXCLUSIONS, box=args.box)
+        result = run(args.developer, args.games, args.nukige, box=args.box)
     except (KeyError, OSError, ValueError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2))

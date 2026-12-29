@@ -128,12 +128,8 @@ def verify_classification(entry, product_id):
         expect(section != "unknown" and "unknown" not in tags, f"{product_id}: unresolved content cannot match in full")
 
 
-def in_scope(data, entry, developers):
-    return developers is None or entry.get("company", data["company"]) in developers
-
-
-def validate(data, folder, *, missing_images=None, developers=None):
-    """Validate the entire page. Scoped audits check files only for selected developers."""
+def validate(data, folder, *, missing_images=None, check_images=None):
+    """Validate the whole document. File checks may be scoped by the audit."""
     verify_plan(data)
     verify_storage_id(data, "storageId")
     expect(isinstance(data.get("company"), str) and data["company"].strip(), "company is required")
@@ -222,7 +218,7 @@ def validate(data, folder, *, missing_images=None, developers=None):
         for art in [*entry.get("artwork", []), *(art for owner in owned for art in owner.get("artwork", []))]:
             rel = PureWindowsPath(art["path"])
             expect(not rel.anchor and ".." not in rel.parts and ":" not in art["path"], f"{product_id}: use a relative image path")
-            if in_scope(data, entry, developers):
+            if check_images is None or check_images(entry):
                 image = folder.joinpath(*rel.parts)
                 expect(image.resolve().is_relative_to(folder), f"{product_id}: image outside target: {image}")
                 if not image.is_file() or not image.stat().st_size:

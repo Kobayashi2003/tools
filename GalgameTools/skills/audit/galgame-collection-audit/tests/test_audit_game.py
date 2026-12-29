@@ -22,35 +22,35 @@ class AuditTests(unittest.TestCase):
         self.game.mkdir(parents=True)
 
     def check_game(self, root=None, *, nukige=False, box=False):
-        result = run("A+B", [root or self.game], nukige, self.config, box=box)
+        result = run("A+B", [root or self.game], nukige, self.root, box=box)
         self.assertEqual(result["games"][0]["blocked"], [])
         return result["games"][0]["issues"]
 
     def test_disk_spelling_does_not_change_developer_identity(self):
         game = self.root / "[A／B][240229] Title"
         game.mkdir()
-        result = run("A/B", [game], True, self.config)
+        result = run("A/B", [game], True, self.root)
         self.assertEqual(result["developer"], "A/B")
         self.assertNotIn("game-path", {item["code"] for item in result["games"][0]["issues"]})
         self.config.write_text('developers = ["A/B"]', "utf-8")
-        self.assertEqual(run("A/B", [game], True, self.config)["status"], "excluded")
+        self.assertEqual(run("A/B", [game], True, self.root)["status"], "excluded")
 
     def test_exclusion_before_layout_or_disk_access(self):
         self.config.write_text('developers = ["A+B"]', "utf-8-sig")
         with patch("audit_game.layout_paths", side_effect=AssertionError), patch("audit_game.directory", side_effect=AssertionError):
             for flat in (False, True):
-                self.assertEqual(run("a+b", [self.root / "unavailable"], flat, self.config)["status"], "excluded")
-            self.assertEqual(run("A+BC", [], False, self.config)["status"], "eligible")
+                self.assertEqual(run("a+b", [self.root / "unavailable"], flat, self.root)["status"], "excluded")
+            self.assertEqual(run("A+BC", [], False, self.root)["status"], "eligible")
 
     def test_invalid_list_never_becomes_an_empty_list(self):
         for text in ('developer = ["X"]', 'developers = "X"', 'developers = [1]', 'developers = [" "]', '['):
             self.config.write_text(text, "utf8")
             with self.assertRaises(ValueError):
-                run("A+B", [self.game], False, self.config)
+                run("A+B", [self.game], False, self.root)
 
     def test_explicit_scope_and_failed_target(self):
         (self.game / "unplaced").mkdir()
-        result = run("A+B", [self.game, self.game, self.root / "missing"], False, self.config)
+        result = run("A+B", [self.game, self.game, self.root / "missing"], False, self.root)
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(len(result["games"]), 2)
         self.assertEqual({x["code"] for x in result["games"][0]["issues"]},
@@ -238,7 +238,7 @@ class AuditTests(unittest.TestCase):
         exempt = self.game / "GAME_NOT_REQUIRED.txt"
         for marker, state in [(wanted, "unfound"), (exempt, "not_required")]:
             marker.touch()
-            report = run("A+B", [self.game], False, self.config)
+            report = run("A+B", [self.game], False, self.root)
             self.assertEqual(report["status"], "checked")
             self.assertEqual(report["games"][0]["media"], state)
             marker.unlink()
@@ -344,30 +344,38 @@ class AuditTests(unittest.TestCase):
                            check=True, capture_output=True)
         else:
             link.symlink_to(target, target_is_directory=True)
-        result = run("A+B", [self.game], False, self.config)
+        result = run("A+B", [self.game], False, self.root)
         self.assertEqual(result["status"], "blocked")
         self.assertNotIn("secret", json.dumps(result))
         self.assertEqual(result["games"][0]["media"], "blocked")
         self.assertEqual(result["games"][0]["issues"], [])
         (target / "child").mkdir()
-        result = run("A+B", [link / "child"], False, self.config)
+        result = run("A+B", [link / "child"], False, self.root)
         self.assertEqual(result["status"], "blocked")
 
     def test_developer_and_edition_are_independent_of_collection_status(self):
         (self.game / "GAME_FILES").mkdir()
         (self.game / "GAME_FILES/game.exe").write_bytes(b"test")
         self.assertEqual(self.check_game(), [])
-        other = run("Other", [self.game], False, self.config)
+        other = run("Other", [self.game], False, self.root)
         self.assertEqual(other["games"][0]["issues"][0]["code"], "game-path")
         special = self.game.rename(self.game.with_name("[240229] Title 特別版"))
         self.assertEqual(self.check_game(special)[0]["code"], "check-edition-label")
         self.assertTrue(special.is_dir())
 
+    def test_preserve_only_the_named_game(self):
+        (self.root / "overrides").mkdir()
+        (self.root / "overrides/A+B.md").write_text(
+            '+++\npreserve=["1. ゲーム - PC/[240229] Title"]\n+++\n', "utf8")
+        result = run("A+B", [self.game], False, self.root)
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["skipped"][0]["role"], "preserved")
+
     def test_cli_is_read_only_from_other_directory(self):
         # Isolate the CLI from the user's machine-specific exclusions.
         skills = Path(__file__).resolve().parents[3]
         for rel in ("audit/galgame-collection-audit/scripts/audit_game.py", "_shared/scripts/paths.py",
-                    "_shared/scripts/collection_files.py", "_shared/layout/collection-layout.toml"):
+                    "_shared/scripts/collection_files.py", "_shared/scripts/collection_rules.py", "_shared/layout/collection-layout.toml"):
             target = self.root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(skills / rel, target)

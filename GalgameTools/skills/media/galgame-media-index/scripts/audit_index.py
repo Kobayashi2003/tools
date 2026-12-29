@@ -6,10 +6,11 @@ import re
 import stat
 import sys
 
-from build_index import EXCHANGE_RATES, in_scope, refresh_config, render_template, validate
+from build_index import EXCHANGE_RATES, refresh_config, render_template, validate
 from index_layout import combined_index_scope, output_filename
 from site_review import site_review
 from _shared.scripts.collection_files import marker_kind
+from _shared.scripts.collection_rules import RuleBook, SKIP
 
 
 def read_json(path):
@@ -33,7 +34,10 @@ def page_matches(data, folder):
     return page == render_template(data, read_json(EXCHANGE_RATES), refresh)
 
 
-def audit(data, folder, base=None, inventories=(), *, developers=None):
+def audit(data, folder, base=None, inventories=(), *, developers=None, local=None):
+    book = RuleBook(local)
+    profiles = {}
+    skipped = {}
     issues = []
     gaps = {}
     deferred = {}
@@ -42,6 +46,29 @@ def audit(data, folder, base=None, inventories=(), *, developers=None):
     indexed = {}
     complete = 0
     required = 0
+
+    def path_role(company, name):
+        if company not in profiles:
+            profiles[company] = book.for_developer(company)
+        rules = profiles[company]
+        if rules.excluded:
+            return "excluded"
+        if rules.roles and isinstance(name, str):
+            path = Path(name)
+            if base is not None and not path.is_absolute():
+                path = base / path
+            return rules.role_in_collection(company, path)
+        return "default"
+
+    def selected(entry):
+        company = entry.get("company", data["company"])
+        if developers is not None and company not in developers:
+            return False
+        role = path_role(company, entry.get("localPath"))
+        if role in SKIP:
+            skipped[entry["id"]] = role
+            return False
+        return True
 
     def issue(code, item, detail=""):
         issues.append({"code": code, "item": item, "detail": str(detail)})
@@ -89,7 +116,7 @@ def audit(data, folder, base=None, inventories=(), *, developers=None):
     if not folder.is_dir() or base is not None and not base.is_dir():
         raise ValueError("Expected an HTML directory and optional local path base directory")
     missing_images = []
-    validate(data, folder, missing_images=missing_images, developers=developers)
+    validate(data, folder, missing_images=missing_images, check_images=selected)
     resolved_ids = {entry["id"] for entry in data.get("resolvedEntries", [])}
     for product_id, image in missing_images:
         issue("missing-resolved-image" if product_id in resolved_ids else "missing-image", product_id, image)
@@ -98,7 +125,7 @@ def audit(data, folder, base=None, inventories=(), *, developers=None):
     counts = {"entries": 0, "resolvedEntries": 0}
     for group in counts:
         for entry in data.get(group, []):
-            if not in_scope(data, entry, developers):
+            if not selected(entry):
                 continue
             counts[group] += 1
             key = entry["id"]
@@ -130,7 +157,11 @@ def audit(data, folder, base=None, inventories=(), *, developers=None):
                 check_path(entry.get("localPath"), key, section=entry["section"], require_media=state == "archived",
                            require_marker=expects_marker and state in {"missing", "purchased"})
             for owner in entry.get("ownedMedia", []):
-                check_path(owner.get("localPath"), key, require_media=True)
+                role = path_role(entry.get("company", data["company"]), owner.get("localPath"))
+                if role in SKIP:
+                    skipped[key + "/ownedMedia/" + str(owner.get("localPath"))] = role
+                else:
+                    check_path(owner.get("localPath"), key, require_media=True)
             code = entry.get("dlsiteId")
             if code:
                 if code in dlsite_ids:
@@ -158,7 +189,8 @@ def audit(data, folder, base=None, inventories=(), *, developers=None):
     if not page_matches(data, folder):
         issue("missing-or-stale-html", output_filename(data))
     return {"listed": counts["entries"], "resolved": counts["resolvedEntries"],
-            "completeSites": complete, "requiredSites": required, "gaps": gaps, "deferred": deferred, "issues": issues}
+            "completeSites": complete, "requiredSites": required, "gaps": gaps, "deferred": deferred,
+            "skipped": skipped, "issues": issues}
 
 
 def main():

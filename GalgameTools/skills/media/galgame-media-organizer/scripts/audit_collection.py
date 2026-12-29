@@ -12,9 +12,10 @@ import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from _shared.scripts.paths import layout_paths
+from _shared.scripts.collection_rules import RuleBook, SKIP
 from _shared.scripts.collection_files import (
     AUDIO, DISC_METADATA, IMAGES, MEDIA_PAYLOAD, PREFIX, PRODUCT, marker_kind, media_sections,
-    missing_companions, needs_product_review, unrecognized_media_root,
+    missing_companions, needs_product_review, suspect_group, unrecognized_media_root,
 )
 
 IGNORE = {"thumbs.db", "desktop.ini", ".ds_store"}
@@ -33,15 +34,27 @@ def digest(path):
     return h.hexdigest()
 
 
-def inventory(developers=(), media=(), games=(), *, box_media=()):
+def inventory(developers=(), media=(), games=(), *, box_media=(), local=None):
+    if developers and (media or games):
+        raise ValueError("Audit developer folders separately from explicit game or media paths")
     if box_media and (developers or media or games):
         raise ValueError("Audit BOX media separately from developer or index inventories")
-    result = {"games": [], "media": [], "markers": [], "issues": []}
+    result = {"games": [], "media": [], "markers": [], "issues": [], "skipped": []}
     if box_media:
         result["scope"] = "box-media"
     images = defaultdict(list)
     matches = defaultdict(list)
     visited = {}
+    roles = {}
+    skipped_paths = set()
+
+    def skip(path):
+        role = roles.get(path)
+        if role not in SKIP:
+            return False
+        skipped_paths.add(path)
+        result["skipped"].append({"path": str(path), "role": role})
+        return True
 
     def issue(code, *paths, **details):
         result["issues"].append({"code": code, "paths": list(map(str, paths)), **details})
@@ -53,6 +66,8 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
                     if entry.name.lower() in IGNORE:
                         continue
                     path = folder / entry.name
+                    if skip(path):
+                        continue
                     try:
                         st = entry.stat(follow_symlinks=False)
                     except OSError:
@@ -65,14 +80,17 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
         except OSError:
             issue("unreadable", folder)
 
-    def scan(folder, *, box_root=False, section=None, product_root=False, web_dirs=None):
+    def scan(folder, *, box_root=False, section=None, product_root=False, web_dirs=None, candidate=False, inside_product=False):
         if folder in visited:
             return visited[folder]
         visited[folder] = False
         contents = list(children(folder))
         if not contents:
-            issue("empty-or-inaccessible", folder)
+            if not any(p.parent == folder for p in skipped_paths):
+                issue("empty-or-inaccessible", folder)
             return False
+        if candidate and suspect_group(contents):
+            issue("check-product-boundary", folder)
         if folder.name.upper() == "BK" and len(contents) == 1:
             file, directory, _ = contents[0]
             if not directory and file.stem.lower() in {"disc", "cover", "back", "front"} and file.suffix[1:].lower() in IMAGES:
@@ -82,7 +100,9 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
             if web_dirs is not None and (not directory or p not in web_dirs):
                 issue("unrecognized-web-category", p)
             suffix = p.suffix[1:].lower()
-            if product_root and needs_product_review(p, directory):
+            if p in roles and not directory:
+                issue("invalid-category-path", p)
+            elif product_root and p not in roles and needs_product_review(p, directory):
                 issue("check-product-boundary", p)
             if not directory and suffix in MEDIA_PAYLOAD:
                 if size:
@@ -99,12 +119,18 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
             if box_root and re.match(r"^\[[0-9X]{6}\]", PREFIX.sub("", child.name), re.I):
                 issue("check-box-date", child)
             if directory:
-                child_media = scan(child, section=section, product_root=web_dirs is not None and child in web_dirs)
+                role = roles.get(child)
+                child_media = scan(
+                    child, section=section,
+                    product_root=role == "group" or (web_dirs is not None and child in web_dirs),
+                    candidate=product_root and role is None and bool(PRODUCT.match(child.name)),
+                    inside_product=inside_product or role == "product",
+                )
                 if box_root and not child_media:
                     issue("check-box-product", child)
                 has_media |= child_media
         visited[folder] = has_media
-        if has_media:
+        if has_media and not product_root:
             matches[folder.parent, identity(folder.name)].append(("media", folder))
         if payload:
             result["media"].append({"path": str(folder), "files": len(payload),
@@ -112,19 +138,19 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
             for p in payload:
                 if PRODUCT.match(p.name):
                     matches[folder, identity(p.stem)].append(("media", p))
-        if not has_media and not box_media and PRODUCT.match(folder.name) and any(
+        if not has_media and not product_root and not box_media and PRODUCT.match(folder.name) and any(
                 not directory and p.suffix[1:].lower() in IMAGES and not PRODUCT.match(p.name)
                 for p, directory, _ in contents):
             # Images can be the product itself or just the jacket of a missing disc.
             issue("check-image-only-product", folder)
-        if folder.name.upper() == "BK" or (box_media and not box_root):
+        if inside_product or folder.name.upper() == "BK" or (box_media and not box_root):
             return has_media
         for p, directory, size in contents:
             if directory:
                 continue
             # An album's own dated jacket is not a second product. A named
             # subcategory (e.g. a series) can still contain standalone markers.
-            if not box_root and has_media and PRODUCT.match(folder.name) and p.suffix[1:].lower() in IMAGES:
+            if not product_root and not box_root and has_media and PRODUCT.match(folder.name) and p.suffix[1:].lower() in IMAGES:
                 if payload or identity(folder.name) == identity(p.stem):
                     continue
             if box_root and identity(p.stem) in {"cover", "disc", "back", "front"}:
@@ -155,10 +181,12 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
 
     def game_list(folder):
         games_here = list(children(folder))
-        if not games_here:
+        if not games_here and not any(p.parent == folder for p in skipped_paths):
             issue("empty-or-inaccessible", folder)
         for p, directory, _ in games_here:
-            if directory:
+            if directory and roles.get(p) == "group":
+                game_list(p)
+            elif directory:
                 result["games"].append(str(p))
             else:
                 issue("check-game-file", p)
@@ -194,7 +222,14 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
             raise ValueError("Invalid collection layout. Use explicit --games and --media roots.")
         if any(parent in categories for p in categories for parent in p.parents):
             raise ValueError("Overlapping categories. Use explicit --games and --media roots.")
+        book = RuleBook(local)
         for developer in developers:
+            rules = book.for_developer(developer.name, layout)
+            if rules.excluded:
+                result["skipped"].append({"path": str(developer), "role": "excluded"})
+                continue
+            check_directory(developer)
+            roles = {developer / p: role for p, role in rules.roles.items()}
             found = set()
             for path, kind in category_dirs(developer, categories):
                 found.add(kind)
@@ -203,10 +238,13 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
                 else:
                     web_dirs = {developer / sub for sub in web} if kind == "audio.web" else None
                     scan(path, section=kind, product_root=web_dirs is None, web_dirs=web_dirs)
+            if any(developer / root in skipped_paths for root in roots):
+                found.add("games")
             if not found:
                 issue("nonstandard-developer", developer)
             elif "games" not in found:
                 issue("missing-game-directory", developer)
+    roles = {}
     for path in games:
         game_list(path)
     for path in media:
@@ -225,6 +263,12 @@ def inventory(developers=(), media=(), games=(), *, box_media=()):
     return result
 
 
+def check_directory(root):
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError(f"Expected a directory, not a link: {root}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("developer", "media", "games"):
@@ -234,12 +278,12 @@ def main():
     args = parser.parse_args()
     if not any(vars(args).values()):
         parser.error("Specify --developer, --media, --games or --box-media")
-    for roots in vars(args).values():
-        for i, root in enumerate(roots):
-            if not root.is_dir() or root.is_symlink() or getattr(root.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                parser.error(f"Expected a directory, not a link: {root}")
-            roots[i] = root.absolute()
     try:
+        for mode, roots in vars(args).items():
+            for i, root in enumerate(roots):
+                if mode != "developer":
+                    check_directory(root)
+                roots[i] = root.absolute()
         result = inventory(args.developer, args.media, args.games, box_media=args.box_media)
     except (KeyError, IndexError, OSError, ValueError) as exc:
         parser.error(str(exc))

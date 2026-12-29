@@ -32,6 +32,22 @@ def needs_product_review(path, is_dir):
     return not PRODUCT.match(path.name) if is_dir else path.suffix[1:].lower() in DISC_METADATA
 
 
+def suspect_group(entries):
+    """A title-looking folder can contain products or standalone markers."""
+    images = 0
+    payload = False
+    for path, directory, size in entries:
+        if directory and PRODUCT.match(path.name):
+            return True
+        if not directory:
+            payload |= path.suffix[1:].lower() in MEDIA_PAYLOAD
+            kind = marker_kind(path, size)
+            if kind in {"text", "extensionless"}:
+                return True
+            images += kind == "image"
+    return images > 1 and not payload
+
+
 def marker_kind(path, size, *, short_name=False):
     """Called only for loose files. A dot in a Japanese product title is common."""
     if not short_name and not PRODUCT.match(path.name):

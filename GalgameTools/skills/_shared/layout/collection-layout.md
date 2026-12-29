@@ -1,6 +1,6 @@
 # コレクションの分類と共通配置
 
-通常整理・抜きゲー共通。利用者指定と確認済みの既存配置を優先する。
+通常整理・抜きゲー共通。利用者指定と確認済みの既存配置を優先する。開発元固有の階層や対象外の範囲は[ローカル規則](collection-overrides.md)で確認する。
 
 パスの定義は [collection-layout.toml](collection-layout.toml) で管理し、基準の `roots.*` は環境変数を優先し、未設定時は `SKILLS_ROOT` 内の `_shared/.local/paths.toml`（[設定例](paths.example.toml)）から取得する。表の分類と用途はこの文書で管理する。`skills/` で `python -B _shared/scripts/check_layout.py --sync` を実行すると既存行のパスとルート名が更新される。
 

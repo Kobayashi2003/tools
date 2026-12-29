@@ -10,6 +10,31 @@ from unittest.mock import patch
 
 
 class Boundaries(unittest.TestCase):
+    def test_local_rules_preserve_paths_and_do_not_pack_a_series(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "private"
+            root = Path(tmp) / "collection"
+            (local / "overrides").mkdir(parents=True)
+            series = root / "Sample/2. 音声/「Series」"
+            album = series / "Set"
+            (album / "[240101] Disc").mkdir(parents=True)
+            (album / "[240101] Disc/track.wav").write_bytes(b"audio")
+            (series / "[240101] Missing.txt").touch()
+            (series / "Private").mkdir()
+            (root / "Skip/2. Unknown").mkdir(parents=True)
+            (local / "exclusions.toml").write_text('developers=["Skip"]', "utf8")
+            rows, errors, _, _ = inventory([root], set(), local=local)
+            self.assertFalse(rows)
+            self.assertIn("Confirm product boundary", errors[0])
+            (local / "overrides/Sample.md").write_text(
+                '+++\nexclude=["2. 音声/「Series」/Private"]\n[media]\ngroups=["2. 音声/「Series」"]\n'
+                'products=["2. 音声/「Series」/Set"]\n+++', "utf8")
+            rows, errors, empty, skipped = inventory([root], set(), local=local)
+            self.assertEqual((errors, empty), ([], []))
+            self.assertEqual(skipped, {Path("Skip"): "excluded", Path("Sample/2. 音声/「Series」/Private"): "excluded"})
+            self.assertEqual({r[2] for r in rows}, {Path("Sample/2. 音声/「Series」/Set (WAV).rar"),
+                                                   Path("Sample/2. 音声/「Series」/[240101] Missing.txt")})
+
     def test_media_sections_are_complete_or_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -19,11 +44,11 @@ class Boundaries(unittest.TestCase):
                 item = developer / branch / "[240229]「Game」Item"
                 item.mkdir(parents=True)
                 (item / "data.iso").write_bytes(b"x")
-            rows, issues, _ = inventory([root], set())
+            rows, issues, _, _ = inventory([root], set())
             self.assertFalse(issues)
             self.assertEqual(len(rows), 2 + len(web))
             (developer / "2. Unknown").mkdir()
-            rows, issues, _ = inventory([root], set())
+            rows, issues, _, _ = inventory([root], set())
             self.assertFalse(rows)
             self.assertIn("Check media section", issues[0])
 
@@ -35,7 +60,7 @@ class Boundaries(unittest.TestCase):
                 group = root / "Maker" / section / "Series" / "「First」"
                 group.mkdir(parents=True)
                 (group / "item.iso").write_bytes(b"disc")
-                rows, issues, _ = inventory([root], set())
+                rows, issues, _, _ = inventory([root], set())
                 self.assertFalse(rows)
                 self.assertIn("Confirm product boundary", issues[0])
 
@@ -46,14 +71,14 @@ class Boundaries(unittest.TestCase):
             group.mkdir(parents=True)
             for suffix in ("mdf", "mds"):
                 (group / ("「Disc」." + suffix)).write_bytes(b"data")
-            rows, issues, _ = inventory([root], set())
+            rows, issues, _, _ = inventory([root], set())
             self.assertFalse(rows)
             self.assertIn("Confirm product boundary", issues[0])
             album = group / "「Disc」"
             album.mkdir()
             for member in group.glob("*.md*"):
                 member.rename(album / member.name)
-            rows, issues, _ = inventory([root], set())
+            rows, issues, _, _ = inventory([root], set())
             self.assertFalse(issues)
             self.assertEqual(len(rows), 1)
             self.assertEqual(len(rows[0][-1]), 2)
@@ -70,7 +95,7 @@ class Boundaries(unittest.TestCase):
                 (album/'a.wav').write_bytes(b'a')
             (root/'Mixed'/main/'cover.jpg').write_bytes(b'picture')
             (root/'Good'/main/'## [2505XX]「Marker」.txt').touch()
-            rows, issues, empty = inventory([root], set())
+            rows, issues, empty, _ = inventory([root], set())
             self.assertEqual(empty, ["Empty"])
             self.assertEqual(len(issues), 1)
             self.assertEqual([row[1].parts[0] for row in rows], ['Good', 'Good'])
@@ -114,7 +139,7 @@ class Boundaries(unittest.TestCase):
             for name in names:
                 (main / name).touch()
             (main / "[240101]「A」.flac").write_bytes(b"audio")
-            rows, errors, empty = inventory([root], set(), only_markers=True)
+            rows, errors, empty, _ = inventory([root], set(), only_markers=True)
             self.assertFalse(errors)
             self.assertEqual({row[0].name for row in rows}, names)
             self.assertTrue(all(row[3] for row in rows))
@@ -126,7 +151,7 @@ class Boundaries(unittest.TestCase):
                 album = root / "Sample" / layout()[0]["audio.main"] / "[240101]「Album」"
                 album.mkdir(parents=True)
                 (album / ("track." + extension)).write_bytes(b"track")
-            rows, issues, empty = inventory(roots, set())
+            rows, issues, empty, _ = inventory(roots, set())
             self.assertEqual(rows, [])
             self.assertIn("Restore path collision", issues[0])
 
@@ -139,6 +164,6 @@ class Boundaries(unittest.TestCase):
                 (folder / ("「" + name + "」.txt")).touch()
             for selected in (set(), {"Sample"}):
                 with self.subTest(selected=selected):
-                    rows, issues, empty = inventory(roots, selected)
+                    rows, issues, empty, _ = inventory(roots, selected)
                     self.assertEqual(rows, [])
                     self.assertIn("Developer name collision", issues[0])

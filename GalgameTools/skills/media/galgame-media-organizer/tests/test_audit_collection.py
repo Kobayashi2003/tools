@@ -13,6 +13,41 @@ class CollectionAudit(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
+    def test_explicit_groups_and_preserved_paths(self):
+        local = self.root / "private"
+        (local / "overrides").mkdir(parents=True)
+        developer = self.root / "Sample"
+        game = developer / "1. ゲーム - 家庭用/PSP/[240101] Game"
+        game.mkdir(parents=True)
+        series = developer / "2. 音声/「Series」"
+        album = series / "Set"
+        (album / "[240101] Disc").mkdir(parents=True)
+        (album / "[240101] Disc/track.wav").write_bytes(b"one")
+        (album / "[240101] Jacket.jpg").write_bytes(b"jacket")
+        (series / "[240101] Missing.txt").touch()
+        (series / "Later").mkdir()
+        (local / "overrides/Sample.md").write_text(
+            '+++\npreserve=["2. 音声/「Series」/Later"]\n[media]\ngroups=["2. 音声/「Series」"]\n'
+            'products=["2. 音声/「Series」/Set"]\n[games]\ngroups=["1. ゲーム - 家庭用/PSP"]\n+++', "utf8")
+        result = inventory([developer], local=local)
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["games"], [str(game)])
+        self.assertEqual(result["skipped"], [{"role": "preserved", "path": str(series / "Later")}])
+        self.assertEqual([x["kind"] for x in result["markers"]], ["text"])
+        (local / "overrides/Sample.md").unlink()
+        result = inventory([developer], local=local)
+        self.assertIn("check-product-boundary", [x["code"] for x in result["issues"]])
+
+    def test_developer_scope_cannot_be_bypassed_by_mixed_roots(self):
+        with self.assertRaisesRegex(ValueError, "separately"):
+            inventory([self.root], media=[self.root / "Other"])
+
+    def test_excluded_developer_requires_no_disk_access(self):
+        (self.root / "exclusions.toml").write_text('developers=["Skip"]', "utf8")
+        result = inventory([self.root / "Skip"], local=self.root)
+        self.assertFalse(result["issues"])
+        self.assertEqual(result["skipped"][0]["role"], "excluded")
+
     def test_nested_groups_and_game_without_audio(self):
         paths = layout_paths()
         pc = self.root / Path(paths["pcGamePathTemplate"]).parts[1]

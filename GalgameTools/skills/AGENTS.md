@@ -6,6 +6,10 @@
 - Update the [skill catalog and dependencies](README.md#skill-dependencies) when adding, moving, renaming, or removing a skill, or when its calls to other skills change.
 - When replacing a field, command or workflow, update callers, tests and documentation together. Remove the superseded implementation and aliases. Migrate affected data once, preserving user edits.
 
+## Developer-specific rules
+
+Before planning collection work, auditing or creating a backup, resolve the [private rules](_shared/layout/collection-overrides.md) once per confirmed developer. Apply the scope and product boundaries to each selected branch. Read the Markdown notes and pass relevant decisions with the resolved destinations. Standalone calls perform the same check. Record preserved and excluded scopes separately. If an instruction conflicts with the declared boundaries or the requested scope, hold the affected branch for clarification. Local notes cannot grant permission to spend, delete or modify protected files.
+
 ## Investigation and reporting
 
 Follow [site access](_shared/references/site-access.md) before online searches, including age confirmation, adult filters and sold-out listings. Track [progress and resumption](_shared/references/investigation-progress.md) across works and sites.
@@ -14,7 +18,7 @@ Use the [reporting rules](_shared/references/organization-report.md) for collect
 
 ## Final checks
 
-Use [collection audit](audit/galgame-collection-audit/SKILL.md) for standalone format reviews and after organizing files. Apply its local exclusions before inspecting the selected developer. Preserve the scope of partial requests. Search-only tasks do not trigger a collection audit.
+Use [collection audit](audit/galgame-collection-audit/SKILL.md) for standalone format reviews and after organizing files. Preserve the scope of partial requests. Search-only tasks do not trigger a collection audit.
 
 ## Resolving references
 

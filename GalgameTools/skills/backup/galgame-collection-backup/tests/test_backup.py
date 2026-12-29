@@ -1,15 +1,59 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from inventory import layout
+from backup import main
 
 
 class RoundTrip(unittest.TestCase):
+    def test_retained_skip_does_not_mask_other_missing_items(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            local = root / "local"
+            (local / "overrides").mkdir(parents=True)
+            source = root / "source"
+            target = root / "target"
+            target.mkdir()
+            section = source / "Sample/2. 音声"
+            section.mkdir(parents=True)
+            later = section / "[240101] Later.txt"
+            other = section / "[240102] Other.txt"
+            later.touch()
+            other.touch()
+
+            def invoke(command, expected=0, *extra):
+                output = StringIO()
+                args = ["backup", command, "--source", str(source), "--target", str(target),
+                        "--developer", "Sample", *extra]
+                with patch("_shared.scripts.collection_rules.LOCAL", local), patch.object(sys, "argv", args):
+                    with patch("backup.logging.basicConfig"), redirect_stdout(output):
+                        self.assertEqual(main(), expected, output.getvalue())
+                return output.getvalue()
+
+            invoke("run")
+            (local / "overrides/Sample.md").write_text(
+                '+++\npreserve=["2. 音声/[240101] Later.txt"]\n+++', "utf8")
+            later.unlink()
+            self.assertIn("PRESERVED", invoke("plan"))
+            self.assertNotIn("Missing item", invoke("plan", 0, "--item", later.relative_to(source).as_posix()))
+            other.unlink()
+            report = invoke("plan", 1)
+            self.assertEqual(report.count("REVIEW retained"), 1)
+            self.assertIn("Other.txt", report)
+            self.assertTrue((target / later.relative_to(source)).exists())
+            invoke("verify")
+            restored = root / "restored"
+            invoke("restore", 0, "--output", str(restored))
+            self.assertTrue((restored / later.relative_to(source)).exists())
+
     def test_item(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

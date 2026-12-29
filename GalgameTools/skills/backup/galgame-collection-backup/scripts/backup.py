@@ -34,7 +34,7 @@ def report(*values, **kwargs):
         logging.info(' '.join(map(str, values)))
 
 
-def process(args, rows, empty):
+def process(args, rows, empty, skipped):
     grouped = {name: [] for name in empty}
     for row in rows:
         grouped.setdefault(row[1].parts[0], []).append(row)
@@ -135,6 +135,8 @@ def process(args, rows, empty):
             input_paths = {row[1].as_posix() for row in items}
             for n in sorted(data.keys() - current):
                 record = data[n]
+                if any(Path(record["source"]).is_relative_to(path) for path in skipped):
+                    continue
                 if args.item and record['source'] != args.item:
                     continue
                 if args.placeholders_only and not record['marker']:
@@ -180,14 +182,16 @@ def main():
     if a.command in ('estimate', 'plan', 'run') and not a.source:
         parser.error('Specify --source with the parent directory of the developers')
     roots = [p.resolve(strict=True) for p in (a.source or [])]
-    rows, empty = [], []
+    rows, empty, skipped = [], [], {}
     if a.command in ('plan','run','estimate'):
-        rows, errors, empty = inventory(roots, set(a.developer or []), a.placeholders_only)
+        rows, errors, empty, skipped = inventory(roots, set(a.developer or []), a.placeholders_only)
+        for path, role in skipped.items():
+            report(role.upper(), path)
         for developer in empty:
             report('EMPTY', developer)
         if a.item:
             rows = [r for r in rows if r[1].as_posix() == a.item]
-            if not rows:
+            if not rows and not any(Path(a.item).is_relative_to(path) for path in skipped):
                 errors.append('Missing item: ' + a.item)
         for e in errors:
             report('REVIEW', e)
@@ -224,7 +228,7 @@ def main():
     if a.command in ('restore','verify') and not a.manifests.is_dir():
         parser.error('Manifest directory missing')
     if a.command != 'run' or not rows:
-        return process(a, rows, empty) or int(bool(errors))
+        return process(a, rows, empty, skipped) or int(bool(errors))
     flag = safe(meta,'collection-v1')
     if not flag.is_file():
         if any(p.name.lower() not in ('$recycle.bin','system volume information') for p in a.target.iterdir()):
@@ -238,7 +242,7 @@ def main():
                             level=logging.INFO, format='%(asctime)s %(message)s')
         for message in errors:
             logging.warning(message)
-        return process(a, rows, empty) or int(bool(errors))
+        return process(a, rows, empty, skipped) or int(bool(errors))
 
 
 if __name__ == '__main__':

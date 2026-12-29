@@ -9,6 +9,8 @@ description: 通常コレクションの指定作品・発売版を整理する�
 
 ## 範囲と保存先
 
+開発元ごとのローカル規則（`@skills/_shared/layout/collection-overrides.md`）を確認し、引き継いだ判定があれば再利用する。
+
 - 指定された作品・版ごとに、対象サイトと調査範囲（`@skills/_shared/references/investigation-progress.md#対象`）を確定する。メーカー全体の棚卸しはメーカー整理、抜きゲーは専用の整理手順を使う。
 - 開発元の原名は共通の命名規則（`@skills/_shared/layout/collection-layout.md#ゲームフォルダの命名と媒体別の配置`）で作品ごとに確認する。
 - 利用者指定・引き継いだ保存先を優先する。未指定の保存先は通常整理の配置（`@skills/_shared/layout/collection-layout.md#通常整理`）から必要な分だけ決め、保存先パラメータ（`@skills/AGENTS.md#destination-parameters`）で渡す。対象版や配置先が不明な項目は `deferred` とし、独立した工程を続ける。
