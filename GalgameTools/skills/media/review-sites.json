@@ -1,0 +1,22 @@
+{
+  "release": {
+    "common": ["公式サイト", "エロゲーム特典.com", "駿河屋"],
+    "audio": ["Seesaa Wiki", "VGMdb"]
+  },
+  "artwork": {
+    "common": ["公式サイト", "駿河屋", "公式販売店", "メルカリ", "Yahoo!オークション", "Yahoo!フリマ", "ラクマ"],
+    "audio": ["VGMdb", "Seesaa Wiki"]
+  },
+  "sources": {
+    "common": [],
+    "audio": ["AList", "緋月", "KHInsider", "PikPak"]
+  },
+  "offers": {
+    "common": ["メルカリ", "Yahoo!オークション", "Yahoo!フリマ", "駿河屋"],
+    "audio": []
+  },
+  "digitalOffers": {
+    "common": ["DLsite", "BOOTH"],
+    "audio": ["OTOTOY", "Bandcamp"]
+  }
+}

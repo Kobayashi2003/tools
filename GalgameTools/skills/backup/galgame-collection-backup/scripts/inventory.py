@@ -8,20 +8,22 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from _shared.scripts.paths import layout_paths
-from _shared.scripts.collection_files import IMAGES as IMAGE, PRODUCT, marker_kind
+from _shared.scripts.collection_files import (
+    AUDIO, DISC_FORMATS, IMAGES, PACKAGES, VIDEO,
+    marker_kind, media_sections, needs_product_review, unrecognized_media_root,
+)
 
 
 def layout():
     entries = layout_paths()
-    paths = {k: Path(entries[k]) for k in ('audio.main', 'audio.other', 'mixedContent', 'printMaterials')}
-    sub = {Path(v) for k, v in entries.items()
-           if k.startswith('audio.') and Path(v).parent == paths['audio.other']}
-    if not sub or any(len(v.parts) != 1 or v.anchor or v.name == '..' for v in paths.values()):
+    paths, sub = media_sections(entries)
+    paths["printMaterials"] = Path(entries["printMaterials"])
+    if any(len(v.parts) != 1 or v.anchor or v.name == '..' for v in paths.values()):
         raise ValueError('Check _shared/layout/collection-layout.toml')
     return paths, sub
 
 
-MEDIA = 'wav flac tak tta ape alac wv mp3 wma m4a ogg opus aac dsf dff aiff iso bin img mdf mds ccd cue log nrg chd m2ts mts ts mp4 mkv webm avi wmv mpg mpeg mov vob flv pdf epub cbz cbr psd zip rar 7z'.split()
+MEDIA = AUDIO + DISC_FORMATS + VIDEO + "pdf epub cbz cbr psd".split() + PACKAGES
 IGNORE = {'thumbs.db', 'desktop.ini', '.ds_store'}
 
 
@@ -50,9 +52,15 @@ def categories(developer, paths, sub, errors):
     result = []
     for d in children(developer):
         rel = d.relative_to(developer)
-        if rel not in paths.values() or not d.is_dir():
+        if rel not in paths.values() and unrecognized_media_root(d):
+            errors.append(f'Check media section: {d}')
             continue
-        if rel == paths['audio.other']:
+        if rel not in paths.values():
+            continue
+        if not d.is_dir():
+            errors.append(f'Expected a category directory: {d}')
+            continue
+        if rel == paths['audio.web']:
             for x in children(d):
                 if x.is_dir() and x.relative_to(developer) in sub:
                     result.append((x, False))
@@ -60,9 +68,10 @@ def categories(developer, paths, sub, errors):
                     errors.append(f'Check category: {x}')
         else:
             result.append((d, rel == paths['printMaterials']))
-        if rel == paths['audio.main']:
-            for item in children(d):
-                if item.is_dir() and not PRODUCT.match(item.name):
+    for folder, print_material in result:
+        if not print_material:
+            for item in children(folder):
+                if needs_product_review(item, item.is_dir()):
                     errors.append(f'Confirm product boundary: {item}')
     if not result and any(children(developer)):
         errors.append(f'No standard categories: {developer}')
@@ -99,7 +108,7 @@ def format_label(files, item, art):
         bk |= any(part.upper() == 'BK' for part in p.relative_to(item).parts[:-1])
     labels = [x for x in MEDIA if x in types]
     if art or not labels:
-        labels.extend(x for x in IMAGE if x in types)
+        labels.extend(x for x in IMAGES if x in types)
     if not labels:
         labels = [x for x in types if re.fullmatch('[a-z0-9]{1,8}', x) and x not in ('txt','ini','db','url')]
     if not labels:

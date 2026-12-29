@@ -66,6 +66,11 @@ def main():
     try:
         entries = sync_tables(write=args.sync)
         skills = paths.catalog()
+        if index := skills.get("galgame-media-index"):
+            table = paths.table_paths(index.parent / "references" / "media-index-layout.md")
+            if table.keys() & entries.keys() or any(not k.startswith("mediaIndex.") for k in table):
+                raise ValueError("Index paths must use unique mediaIndex keys")
+            entries.update(table)
     except (KeyError, OSError, ValueError) as error:
         parser.error(str(error))
     readme = (paths.SKILLS_ROOT / "README.md").read_text("utf8")
@@ -80,8 +85,7 @@ def main():
         text = source.read_text("utf8")
         for key in re.findall(r"`(\w+\.\w+(?:\.\w+)*)`", text):
             prefix = key.partition(".")[0]
-            # The audio index owns its internal layout. Only its output root is shared.
-            if prefix in prefixes and prefix != "audioIndex" and key not in keys:
+            if prefix in prefixes and key not in keys:
                 errors.append(f"{source.relative_to(paths.SKILLS_ROOT)}: unknown path key {key}")
         references = re.findall(r"`(@(?:skills/|skill:)[^`\s]+)`", text)
         references += re.findall(r"'(@(?:skills/|skill:)[^'\s]+)'", text)

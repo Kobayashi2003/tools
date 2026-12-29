@@ -1,10 +1,8 @@
 """Read-only format checks for explicitly selected PC game folders."""
 import argparse
-from collections import defaultdict
-from datetime import date
 import json
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import re
 import stat
 import sys
@@ -12,16 +10,16 @@ import tomllib
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from _shared.scripts.collection_files import IMAGES
-from _shared.scripts.paths import FIELD, absolute, filename_text, layout_paths
+from _shared.scripts.collection_files import DISC_DATA, IMAGES, missing_companions
+from _shared.scripts.paths import FIELD, absolute, filename_text, layout_paths, undated_game, valid_game_date
 
 EXCLUSIONS = Path(__file__).resolve().parents[1] / ".local" / "exclusions.toml"
 MATERIALS = ("マニュアル", "レーベル", "ジャケット")
 DISC_SIDECARS = {".mds", ".ccd", ".sub", ".cue"}
-DISC_EXTENSIONS = DISC_SIDECARS | {".iso", ".mdf", ".img", ".bin", ".mdx", ".nrg", ".cdi", ".cif", ".d88", ".fdi", ".chd", ".cso"}
+DISC_EXTENSIONS = DISC_SIDECARS | {"." + ext for ext in DISC_DATA}
 INSTALL_EXTENSIONS = {".exe", ".msi", ".bin", ".cab", ".dat", ".xp3", ".arc", ".pak", ".pck", ".rpa"}
 FIELDS = {
-    "releaseDateYYMMDD": r"(?P<date>[0-9]{6})",
+    "releaseDateYYMMDD": r"(?P<date>[^\]/]*)",
     "title": r"(?P<title>\S(?:.*\S)?)",
     "number": r"(?P<number>[1-9][0-9]*)",
     "methodSuffix": r"(?: \(AI\)| \(Hand Drawn\))?",
@@ -56,17 +54,18 @@ def pattern(template, **literal):
 
 
 def name_issue(folder, developer, template):
-    # Check only the suffix owned by this layout, including the regular developer level.
+    # Compare only the suffix owned by this layout.
     developer = filename_text(developer)
     tail = "/".join(folder.parts[-len(Path(template).parts):])
-    match = pattern(Path(template).as_posix(), developer=developer).fullmatch(tail)
-    if not match:
-        return "game-path", template.replace("{developer}", developer)
-    value = match["date"]
-    try:
-        date(2000 + int(value[:2]), int(value[2:4]), int(value[4:]))
-    except ValueError:
-        return "release-date", value
+    template = Path(template).as_posix()
+    match = pattern(template, developer=developer).fullmatch(tail)
+    if match:
+        if not valid_game_date(match["date"]):
+            return "release-date", match["date"]
+    else:
+        match = pattern(undated_game(template), developer=developer).fullmatch(tail)
+        if not match or re.match(r"\[[0-9X]", match["title"]):
+            return "game-path", template.replace("{developer}", developer)
     title = match["title"]
     if title.casefold().startswith(f"[{developer}]".casefold()):
         return "check-developer-prefix", developer
@@ -89,22 +88,6 @@ def entry_info(path):
 
 def directory(path):
     return stat.S_ISDIR(entry_info(path).st_mode)
-
-
-def missing_companions(files):
-    """One finding per missing member, including when IMG and SUB share a CCD."""
-    groups = defaultdict(set)
-    for path in files:
-        groups[PureWindowsPath(path.with_suffix(""))].add(path.suffix.lower())
-    for stem, extensions in groups.items():
-        if ".mds" in extensions and not extensions.intersection({".mdf", ".iso"}):
-            yield stem, ".mdf / .iso"
-        if ".mdf" in extensions and ".mds" not in extensions:
-            yield stem, ".mds"
-        if ".ccd" in extensions and ".img" not in extensions:
-            yield stem, ".img"
-        if extensions.intersection({".img", ".sub"}) and ".ccd" not in extensions:
-            yield stem, ".ccd"
 
 
 class GameAudit:
@@ -244,14 +227,26 @@ class GameAudit:
                 if subdir and entry.name.casefold() == path.name.casefold():
                     self.issue("check-save-wrapper", entry)
 
+    def check_supplement(self, path, is_dir):
+        # Only flag strong disc evidence. Ordinary patch data often ends in .bin or .dat.
+        if not is_dir:
+            if path.suffix.lower() in {".iso", ".mdf", ".mdx", ".nrg", ".chd", ".cdi", ".ccd"}:
+                self.issue("check-supplement-disc", path)
+            return
+        if path.name.upper() in {"VIDEO_TS", "BDMV"}:
+            self.issue("check-supplement-disc", path)
+            return
+        for child, nested, _ in self.children(path):
+            self.check_supplement(child, nested)
+
     def bonus(self, folder):
         minigames = Path(self.layout["bonus.minigame"]).parent.name
         for path in self.subfolders(folder):
             if path.name == minigames:
                 for title in self.subfolders(path):
-                    self.check_nonempty(title)
+                    self.check_supplement(title, True)
             else:
-                self.check_nonempty(path)
+                self.check_supplement(path, True)
 
     def inspect_media(self, root):
         """Separate media evidence from unrelated folder findings."""
@@ -316,7 +311,7 @@ class GameAudit:
         extras = set()
         if nukige or box:
             scope = "nukige" if nukige else "box"
-            extras = {layout[f"{scope}.audio"], layout[f"{scope}.mixed"]}
+            extras = {layout[f"{scope}.audio"], layout[f"{scope}.otherMedia"]}
         for path, is_dir, size in self.inspect_media(root):
             if path.name.casefold() == layout["game.serial"].casefold():
                 if is_dir or not size or path.name != layout["game.serial"]:
@@ -331,8 +326,7 @@ class GameAudit:
                 self.bonus(path)
             elif path.name == layout["patch.update"]:
                 for child, nested, _ in self.patch_entries(path):
-                    if nested:
-                        self.check_nonempty(child)
+                    self.check_supplement(child, nested)
             elif path.name in extras:
                 self.check_nonempty(path)
             else:

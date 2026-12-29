@@ -1,8 +1,8 @@
 # Galgame collection skills
 
-Organize visual novels by release, verify local files and track missing audio across collections.
+Organize visual novels by release, verify local files and track missing media across collections.
 
-[Architecture](#skill-dependencies) · [Organizers](#choose-an-organizer) · [Audit](#collection-audit) · [Archive](#archive) · [Audio](#audio) · [Login](#login) · [Rules](#shared-rules) · [Paths](#path-configuration) · [Tools](#script-entry-points) · [Tests](#verification)
+[Architecture](#skill-dependencies) · [Organizers](#choose-an-organizer) · [Audit](#collection-audit) · [Archive](#archive) · [Media](#media) · [Login](#login) · [Rules](#shared-rules) · [Paths](#path-configuration) · [Tools](#script-entry-points) · [Tests](#verification)
 
 ## Skill dependencies
 
@@ -21,8 +21,8 @@ flowchart TB
     N --> Shared
     R --> Extra["Regular collection only"]
     Shared --> A["02 · Archive<br/>Game files and release search<br/>Official extras, patches and saves"]
-    Shared --> B["03 · Audio<br/>Catalog and edition review<br/>Artwork and local files"]
-    Extra --> D["03 · Audio<br/>Sources and sales<br/>Index publishing"]
+    Shared --> B["03 · Media<br/>Catalog and edition review<br/>Artwork and local files"]
+    Extra --> D["03 · Media<br/>Sources and sales<br/>Index publishing"]
     A -.-> F["04 · Login<br/>2DFan"]
     A -.-> K["04 · Login<br/>KF"]
     D -.-> K
@@ -42,15 +42,15 @@ flowchart TB
 | --- | --- | --- |
 | Developer catalog | [galgame-company-organizer](organizer/galgame-company-organizer/SKILL.md) | Inventory works and editions, delegate each work to Regular, then publish each requested index once. |
 | Selected works or releases | [galgame-regular-organizer](organizer/galgame-regular-organizer/SKILL.md) | Coordinate requested phases and publish the index for direct requests. |
-| `抜きゲー` collection or staging folder | [galgame-nukige-organizer](organizer/galgame-nukige-organizer/SKILL.md) | Keep audio and image markers in `ALBUM` and mixed extras in `SPECIAL`. Skip audio availability and index publishing. |
+| `抜きゲー` collection or staging folder | [galgame-nukige-organizer](organizer/galgame-nukige-organizer/SKILL.md) | Keep audio and image markers in `ALBUM` and other media in `SPECIAL`. Skip availability and index publishing. |
 
-For a regular [boxed set](organizer/galgame-regular-organizer/references/collection-box.md), retain the complete release and verify separate copies of bundled items in the developer folders. Use `--box` for the game audit and `--box-album` for the [short album names](audio/references/audits.md).
+For a regular [boxed set](organizer/galgame-regular-organizer/references/collection-box.md), retain the complete release and verify separate copies of bundled items in the developer folders. Use `--box` for the game audit and `--box-media` for the [short item names](media/references/audits.md).
 
-Local-only requests stay offline. The Archive and Audio tables list calls between skills.
+Local-only requests stay offline. The Archive and Media tables list calls between skills.
 
 ### Collection audit
 
-[galgame-collection-audit](audit/galgame-collection-audit/SKILL.md) checks the final layout against the selected edition and placement records. Regular and Nukige check individual works. Company checks the shared folders and consolidated index once. The audit reuses [audio checks](audio/references/audits.md) and reports exclusions separately from results.
+[galgame-collection-audit](audit/galgame-collection-audit/SKILL.md) checks the final layout against the selected edition and placement records. Regular and Nukige check individual works. Company checks the shared folders and consolidated index once. The audit reuses [media checks](media/references/audits.md) and reports exclusions separately from results.
 
 For local exceptions, create `audit/galgame-collection-audit/.local/exclusions.toml` with `developers = ["Sample Brand"]`. Git ignores the file. This setting affects only the final audit.
 
@@ -58,23 +58,23 @@ For local exceptions, create `audit/galgame-collection-audit/.local/exclusions.t
 
 | Skill | Responsibility | Calls |
 | --- | --- | --- |
-| [galgame-media-archive](archive/galgame-media-archive/SKILL.md) | Verify and place game media, serials and disc materials. Maintain [missing or unneeded game markers](_shared/layout/collection-layout.md#本体の収集対象とマーカー). | — |
+| [galgame-game-archive](archive/galgame-game-archive/SKILL.md) | Verify and place game installers, main discs, serials and disc materials. Maintain [missing or unneeded game markers](_shared/layout/collection-layout.md#本体の収集対象とマーカー). | — |
 | [galgame-release-search](archive/galgame-release-search/SKILL.md) | List all matching GGBases magnets for user selection. Check KF shares when needed. | KF login |
-| [galgame-official-archive](archive/galgame-official-archive/SKILL.md) | Archive official BONUS materials and return audio and patch evidence to the organizer. | — |
+| [galgame-official-archive](archive/galgame-official-archive/SKILL.md) | Archive official BONUS materials and return media and patch evidence to the organizer. | — |
 | [galgame-patch-archive](archive/galgame-patch-archive/SKILL.md) | Match patches by release. Check official sources, VNDB and both 2DFan routes. | 2DFan search and download |
 | [galgame-save-archive](archive/galgame-save-archive/SKILL.md) | Verify full-unlock saves, starting with Seiya. | 2DFan search and download |
 | [2dfan-resource-search](archive/2dfan-resource-search/SKILL.md) | Search work pages and download listings separately. | 2DFan login |
 | [2dfan-resource-download](archive/2dfan-resource-download/SKILL.md) | Check points and permissions, then retrieve a confirmed file or verify its share. | 2DFan login |
 
-### Audio
+### Media
 
 | Skill | Responsibility | Calls |
 | --- | --- | --- |
-| [galgame-audio-organizer](audio/galgame-audio-organizer/SKILL.md) | Match local files to products, record ownership and maintain missing-item markers. | Edition review, artwork |
-| [galgame-audio-release-review](audio/galgame-audio-release-review/SKILL.md) | Identify editions and verify whether their complete audio matches. | — |
-| [galgame-audio-artwork](audio/galgame-audio-artwork/SKILL.md) | Select matching covers, disc images and booklets for the collection and index. | Edition review |
-| [galgame-audio-availability](audio/galgame-audio-availability/SKILL.md) | Check audio sources, physical listings and authorized digital sales. | Edition review, KF and PikPak login |
-| [galgame-audio-index](audio/galgame-audio-index/SKILL.md) | Build offline HTML from JSON, preserve manual labels and refresh listings. | Artwork |
+| [galgame-media-organizer](media/galgame-media-organizer/SKILL.md) | Classify audio and other media together, preserve complete products, track usable extras and mark missing items. | Edition review, artwork |
+| [galgame-media-release-review](media/galgame-media-release-review/SKILL.md) | Identify editions and verify whether all their contents match. | — |
+| [galgame-media-artwork](media/galgame-media-artwork/SKILL.md) | Select matching covers, disc images and booklets for the collection and index. | Edition review |
+| [galgame-media-availability](media/galgame-media-availability/SKILL.md) | Check listings and digital sales for both sections, plus sources for audio content. | Edition review, KF and PikPak login |
+| [galgame-media-index](media/galgame-media-index/SKILL.md) | Build offline HTML from JSON, preserve manual labels and refresh listings. | Artwork |
 
 ### Login
 
@@ -96,12 +96,16 @@ Under `_shared/`, `layout/` defines collection paths, `references/` holds cross-
 | --- | --- |
 | [AGENTS.md](AGENTS.md) · [Collection layout](_shared/layout/collection-layout.md) | Scope, destination parameters, naming and protected paths |
 | [Site access](_shared/references/site-access.md) · [Investigation progress](_shared/references/investigation-progress.md) | Check filters, record incomplete pages and resume work without repeating completed actions |
-| [Audio searches](audio/references/search-guidelines.md) · [Edition comparison](audio/galgame-audio-release-review/references/edition-comparison.md) | Discover products independently of existing markers and establish which recordings match |
+| [Media classification](media/references/classification.md) · [Names and DLsite IDs](media/references/naming.md) · [Usable extras](media/references/extraction.md) | Route the original once and verify separate patches and bonus games |
+| [Media searches](media/references/search-guidelines.md) · [Edition comparison](media/galgame-media-release-review/references/edition-comparison.md) | Discover products independently of existing markers and establish which recordings match |
 | [Patch scope](archive/galgame-patch-archive/references/classification.md) · [Package naming](archive/galgame-patch-archive/references/naming.md) | Decide what to collect and how to keep independent packages |
-| [Organization report](_shared/references/organization-report.md) | Per-work collection and audio checklists, site coverage and outstanding items |
-| [Audio sites](audio/review-sites.json) · [Index schema](audio/galgame-audio-index/references/index-data.md#調査先と表示) | Required sites by phase and evidence for each result |
+| [Archive retention](AGENTS.md#original-release-archives) · [Distribution notices](AGENTS.md#distribution-notices) | Local cleanup permissions, verification requirements and files to preserve |
+| [Organization report](_shared/references/organization-report.md) | Per-work collection and media checklists, site coverage and outstanding items |
+| [Media sites](media/review-sites.json) · [Index schema](media/galgame-media-index/references/index-data.md#調査先と表示) | Required sites by phase and evidence for each result |
 | [KF resources](_shared/references/kf-resources.md) | Post access, KFB accounting and share verification |
 | [Wayback Machine](archive/references/wayback.md) · [Official downloads](archive/galgame-official-archive/references/download.md) | Recovering historical pages and verifying files |
+
+**Media.** Review sections 2 and 3 together. Classify the product once, then tag each independent part using [the shared vocabulary](media/categories.json). The [site matrix](media/review-sites.json) lists common checks and additional audio checks. Use [the migration checklist](media/galgame-media-index/references/index-data.md#既存目録の移行) before switching an existing catalog.
 
 **Coverage rule.** Check every site in scope. Only a complete GGBases search with suitable links or a verified Seiya save can end a search before its fallback. If both sites were requested, check both. Record blocked sites as incomplete.
 
@@ -113,7 +117,7 @@ Copy the [example](_shared/layout/paths.example.toml) to `_shared/.local/paths.t
 
 | Local key under `[roots]` | Environment override | Used for |
 | --- | --- | --- |
-| `collection` | `GALGAME_COLLECTION_ROOT` | Regular collections, combined audio index and protected live saves |
+| `collection` | `GALGAME_COLLECTION_ROOT` | Regular collections, combined media index and protected live saves |
 | `nukige` | `GALGAME_NUKIGE_ROOT` | Work folders without a developer level |
 | `workspace` | `GALGAME_WORKSPACE_ROOT` | Research records and temporary extractions |
 
@@ -122,7 +126,7 @@ A supplied destination or verified existing folder takes precedence. Only config
 ```powershell
 python -B _shared/scripts/paths.py --filename 'A/B: Side?'
 python -B _shared/scripts/paths.py collection.partial
-python -B _shared/scripts/paths.py '@skill:galgame-audio-organizer'
+python -B _shared/scripts/paths.py '@skill:galgame-media-organizer'
 python -B _shared/scripts/paths.py '@skills/_shared/layout/collection-layout.md'
 $library = python -B _shared/scripts/paths.py collection.complete
 python -B _shared/scripts/paths.py pcGamePathTemplate --base "$library" --field developer=SMEE
@@ -144,16 +148,16 @@ Use Python 3.11+ for the offline builder and audits. Backup requires Windows, Py
 | --- | --- | --- |
 | Search titles and read the Magnet links for matching IDs | [ggbases.py](archive/galgame-release-search/scripts/ggbases.py) | [Candidate search](archive/galgame-release-search/SKILL.md#検索ツール) |
 | Check game folders and developer exclusions | [audit_game.py](audit/galgame-collection-audit/scripts/audit_game.py) | [Collection audit](audit/galgame-collection-audit/SKILL.md#実行) |
-| Inspect local files and markers | [audit_collection.py](audio/galgame-audio-organizer/scripts/audit_collection.py) | [Read-only checks](audio/references/audits.md) |
-| Compare the index with HTML, files and site evidence | [audit_index.py](audio/galgame-audio-index/scripts/audit_index.py) | [Read-only checks](audio/references/audits.md) |
+| Inspect local files and markers | [audit_collection.py](media/galgame-media-organizer/scripts/audit_collection.py) | [Read-only checks](media/references/audits.md) |
+| Compare the index with HTML, files and site evidence | [audit_index.py](media/galgame-media-index/scripts/audit_index.py) | [Read-only checks](media/references/audits.md) |
 | Back up a collection | [backup.py](backup/galgame-collection-backup/scripts/backup.py) | [Backup commands](backup/galgame-collection-backup/references/commands.md) |
-| Generate an offline audio index | [build_index.py](audio/galgame-audio-index/scripts/build_index.py) | [Audio index layout](audio/galgame-audio-index/references/audio-index-layout.md) · [Index data and regeneration](audio/galgame-audio-index/references/index-data.md) |
-| Refresh the status of saved listings | [refresh_offers.py](audio/galgame-audio-index/scripts/refresh_offers.py) | [Listing refresh](audio/galgame-audio-index/references/offer-refresh.md) |
+| Generate an offline media index | [build_index.py](media/galgame-media-index/scripts/build_index.py) | [Media index layout](media/galgame-media-index/references/media-index-layout.md) · [Index data and regeneration](media/galgame-media-index/references/index-data.md) |
+| Refresh the status of saved listings | [refresh_offers.py](media/galgame-media-index/scripts/refresh_offers.py) | [Listing refresh](media/galgame-media-index/references/offer-refresh.md) |
 | Verify or refresh a site session | [site_login.py](login/site_login.py) | [Site-login reference](login/site-logins.md) |
 
 The [login implementation reference](login/site-logins.md#実装の構成) maps the shared session code and site-specific checks.
 
-[review.js](audio/galgame-audio-index/assets/review.js) evaluates coverage. [offer_links.py](audio/galgame-audio-index/scripts/offer_links.py) recognizes supported product links and [offer_check.py](audio/galgame-audio-index/scripts/offer_check.py) checks their listing status.
+[review.js](media/galgame-media-index/assets/review.js) evaluates coverage. [offer_links.py](media/galgame-media-index/scripts/offer_links.py) recognizes supported product links and [offer_check.py](media/galgame-media-index/scripts/offer_check.py) checks their listing status.
 
 ## Verification
 
@@ -163,13 +167,13 @@ Run from `skills/`. The checker also supports `python -B -m _shared.scripts.chec
 python -B _shared/scripts/check_layout.py
 python -B -m unittest discover -s _shared/tests
 python -B -m unittest discover -s audit/galgame-collection-audit/tests
-python -B -m unittest discover -s audio/galgame-audio-organizer/tests
+python -B -m unittest discover -s media/galgame-media-organizer/tests
 python -B -m unittest discover -s backup/galgame-collection-backup/tests
-uv run --no-project --with playwright python -B -m unittest discover -s audio/galgame-audio-index/tests
+uv run --no-project --with playwright python -B -m unittest discover -s media/galgame-media-index/tests
 uv run --no-project --with playwright python -B -m unittest discover -s archive/galgame-release-search/tests
 uv run --no-project --with playwright python -B -m unittest discover -s login/tests
 ```
 
-The index builder, local refresh service and offline audit share [site status calculations](audio/galgame-audio-index/scripts/site_review.py).
+The index builder, local refresh service and offline audit share [site status calculations](media/galgame-media-index/scripts/site_review.py).
 
 The file tests use temporary collections. [Collection file rules](_shared/scripts/collection_files.py) are shared by the inventory audit and backup. Browser tests use installed Chrome with local fixtures and an isolated profile. The tests cover search pagination, blocked pages, link validation, index controls, the local refresh service and session isolation with synthetic data. They do not use collection or account data.

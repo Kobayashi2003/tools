@@ -1,6 +1,6 @@
 ---
 name: galgame-collection-audit
-description: 整理後のゲーム・特典・音声・索引が保存規則に合うかを点検する。通常整理、メーカー整理、抜きゲー整理の最終確認と、既存資料の単独監査に使う。
+description: 整理後のゲーム・特典・関連メディア・索引が保存規則に合うかを点検する。通常整理、メーカー整理、抜きゲー整理の最終確認と、既存資料の単独監査に使う。
 ---
 
 # 整理結果の監査
@@ -25,7 +25,7 @@ python -B -X utf8 $check --developer 'Sample' --box 'X:/Collection/Sample/1. ゲ
 python -B -X utf8 $check --developer 'Sample' --nukige 'X:/Staging/[Sample][240229] Title'
 ```
 
-通常のセット整理（`@skills/organizer/galgame-regular-organizer/references/collection-box.md`）で確認済みのBOXだけをまとめて `--box` で渡す。通常単品・抜きゲーとは別に実行する。名称やフォルダの有無からBOXを推定しない。BOXの同梱音声と複合特典は存在するディレクトリが空かどうかを検査する。内容と未配置の特典は同梱一覧・音声検査で照合する。パッチはBOX共通と収録作別の一階層を許し、作品ごとに番号を検査する。
+通常のセット整理（`@skills/organizer/galgame-regular-organizer/references/collection-box.md`）で確認済みのBOXだけをまとめて `--box` で渡す。通常単品・抜きゲーとは別に実行する。名称やフォルダの有無からBOXを推定しない。BOXのALBUMとSPECIALは存在するディレクトリが空かどうかを検査する。内容と未配置の特典は同梱一覧・メディア検査で照合する。パッチはBOX共通と収録作別の一階層を許し、作品ごとに番号を検査する。
 
 標準出力は JSON。`excluded` は除外、`eligible` は対象判定のみ。`checked` はスクリプトの検査範囲で指摘なし。`review` は指摘あり、`blocked` は一部でも検査不能。後二者は終了コード 1、入力・設定エラーは 2。複数作品では `games` 内の `issues` と `blocked` を作品ごとに読む。除外・検査不能・対象判定だけの結果を合格に数えない。
 
@@ -44,12 +44,13 @@ python -B -X utf8 $check --developer 'Sample' --nukige 'X:/Staging/[Sample][2402
 | 対象 | 確認すること |
 | --- | --- |
 | 開発元・版 | VNDBの作品IDと開発元ID、発売日、同版の媒体と別版の区別を根拠と照合する。`check-edition-label` は版名を省けるかの確認候補。`check-developer-prefix` は重ねたメーカー表記の候補。商品名自体に含まれる名称は残す。独自配置では指定先を基準とする。 |
-| 本体・BONUS | `@skill:galgame-media-archive` の枚数・相対参照・ハッシュの記録と、`@skill:galgame-official-archive` の用途を照合。付属資料名は実在する種類のみ。ディスクの組合せは候補であり、同名だけで欠品を断定しない。 |
+| 本体・BONUS | `@skill:galgame-game-archive` の枚数・相対参照・ハッシュの記録と、`@skill:galgame-official-archive` の用途を照合。付属資料名は実在する種類のみ。`check-disc-companion` は同名の対がない場合の候補。参照先を確認できた組は報告時に除外する。残る欠品・不明点は利用者確認として引き渡し、配置や他の工程を止めない。 |
 | シリアル・ミニゲーム | シリアルは通常ファイル・名前・サイズだけを検査し、値は出力しない。`check-serial-location` は単独の番号か、パッチの付属物かを確認。`check-minigame` は親作品との関係、独立発売の有無を確認する。 |
 | 空フォルダ | 配布時からある本体内部の空フォルダは保持。整理先が空なら、作業残り・別の場所にある実物・未取得を記録と照合する。空だけで欠品や削除可と判定しない。未解決なら担当工程へ返す。 |
 | BOX | 同梱一覧と照合し、収録作・公式のディスク番号・媒体・点数・適用先、両側のパスとコピー検証記録を確認。意図した二か所の保存を重複と数えない。 |
 | パッチ・セーブ | `@skills/archive/galgame-patch-archive/references/naming.md` と `@skill:galgame-save-archive#保存する` に従い、公式原本・版・独立配布単位、略称、余分な外層や配布サイト案内の残りを確認。`check-backup-only` はバックアップだけが残った可能性を示す。対応するパッチ本体を確認し、一式を保持する。 |
-| 音声 | `@skills/audio/references/audits.md` の棚卸し結果で、対応版、重複候補、マーカー、単体画像とBKの配置を確認。抜きゲーは指定された音声・複合特典の実パスだけを使い、販売・音源調査や索引は扱わない。 |
-| 通常の索引 | 対象ページの最終生成後に同じ音声検査手順でID、パス、画像、JSONとHTMLを照合。統合索引の `--developer` には除外判定を通った開発元だけを指定する。対象がなければ実行しない。調査の残件は形式違反と分ける。 |
+| 関連メディア | `@skills/media/references/audits.md` の棚卸し結果で、対応版、重複候補、マーカー、単体画像とBKの配置を確認。抜きゲーは指定されたALBUM・SPECIALの実パスだけを使い、販売・音源調査や索引は扱わない。 |
+| 付属媒体 | `@skills/media/references/classification.md` と原本・利用用一式の対応表を照合。`check-supplement-disc` はBONUS・PATCH内のディスク候補。通常単品内の付属盤、抽出漏れ、原本欠落、音声の二重登録を確認する。独立媒体か本体必須か、抽出が可能かは検査結果だけで断定しない。 |
+| 通常の索引 | 対象ページの最終生成後に同じメディア検査手順でID、パス、画像、JSONとHTMLを照合。統合索引の `--developer` には除外判定を通った開発元だけを指定する。対象がなければ実行しない。調査の残件は形式違反と分ける。 |
 
 単独監査では指摘と根拠、期待する配置、確認できなかった範囲を返す。整理中は担当工程に差し戻し、依頼範囲で根拠が明確な箇所を直した後に変更箇所と参照先だけを再検査する。競合・根拠不足・同じ指摘の再発時は変更を止め、残件として `@skills/_shared/references/organization-report.md` に渡す。

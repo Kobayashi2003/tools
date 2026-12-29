@@ -1,0 +1,17 @@
+{
+  "sections": {
+    "audio.main": "2. 音声",
+    "audio.web": "2. 音声 - WEB公開",
+    "otherMedia": "3. その他のメディア",
+    "unknown": "保存分類未確認"
+  },
+  "audio": {
+    "drama": "ドラマ", "voice": "ボイス", "radio": "ラジオ", "asmr": "ASMR",
+    "album": "アルバム", "ost": "サウンドトラック", "music": "その他の音楽", "liveAudio": "ライブ録音"
+  },
+  "other": {
+    "liveVideo": "ライブ映像", "video": "映像", "images": "画像", "patch": "パッチ・追加データ",
+    "minigame": "ミニゲーム", "data": "その他のデータ"
+  },
+  "unknown": "収録内容未確認"
+}

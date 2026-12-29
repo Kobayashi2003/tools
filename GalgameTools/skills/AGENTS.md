@@ -41,16 +41,26 @@ The organizer resolves the selected layout once. Map its paths to the receiving 
 
 Apply these rules to each item in `destinations`. An explicit path or `deferred` takes priority over any collection default for that item.
 
+## Related media
+
+Use [one inventory](media/references/classification.md) for audio and other media. Record the original and any [usable extras](media/references/extraction.md) separately. Apply the [site plan](media/references/search-guidelines.md#工程と対象サイト) to the selected phases. A match for one component leaves the other components open.
+
 ## Boxed sets
 
 Preserve the complete set. Keep verified [boxed-set copies](organizer/galgame-regular-organizer/references/collection-box.md) and their developer-level counterparts even when their hashes match. Apply deduplication within each destination.
 
 ## Original release archives
 
-- Keep archives that are themselves collection items, such as official patch packages or installer volumes, with the product.
-- Retain outer distribution archives by default. After extraction, final placement, and verification, store them together under `workingArea.processedArchives` in the [collection path table](_shared/layout/collection-layout.md#ルートと作業領域). Follow the user's instructions for a different destination or deletion.
-- Move all volumes of a split archive together and preserve any existing file with the same name. When moving across drives, verify the destination hashes before removing the source files. Leave unprocessed or unverified archives at their input location and skip the processed-archive folder on later intake passes.
+- Keep official originals, installers and their volumes, and archives that are collection items. Leave incomplete, ambiguous or unverified inputs in place.
+- Only remove outer packaging from the current intake after all volumes pass extraction and integrity checks, all contents are accounted for, and every destination is verified by file count, size, SHA-256 and relative references. Never use this permission to clear older archives or backups.
+- Deletion requires explicit user authorization. A task instruction takes priority. Only on the user's explicit request, persist a standing grant as `delete_verified_outer_archives = true` in the ignored `_shared/.local/permissions.toml`. Read it at the time of cleanup. A missing, unreadable or invalid setting grants nothing. Set it to `false` or remove the key to revoke it.
+- Without authorization, retain verified outer archives under `workingArea.processedArchives` at the input location. Skip that directory on subsequent intake. Keep split volumes together, avoid overwriting and verify hashes before removing cross-drive sources. Report the action and the authorization used.
+
+## Distribution notices
+
+- During organization, remove a loose or extracted file only when its contents establish that it is solely a distributor advertisement, uploader credit or generic download notice. A filename, extension, small size or URL alone is insufficient.
+- **Never delete a file whose purpose is unclear.** Preserve instructions, edition details, passwords, checksums, required support files and original packages. Leave uncertain files in place and report them without disclosing secrets. This applies to images as well.
 
 ## Distribution-group images
 
-- When organizing incoming files, remove loose or extracted images whose filename stem equals `All For One And One For All`, ignoring case and image extension. Keep original archives intact. Audits, backups and research leave source files unchanged.
+- When organizing incoming files, remove confirmed distributor images whose filename stem equals `All For One And One For All`, ignoring case and image extension. Keep original archives intact. Audits, backups and research leave source files unchanged.

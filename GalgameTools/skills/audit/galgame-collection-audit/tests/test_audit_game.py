@@ -67,6 +67,18 @@ class AuditTests(unittest.TestCase):
         other = game.rename(self.root / "[A+B][230229] Works")
         self.assertEqual(self.check_game(other, nukige=True)[0]["code"], "release-date")
 
+    def test_partial_dates_do_not_hide_invalid_prefixes(self):
+        for flat in (True, False):
+            parent, dev = (self.root, "[A+B]") if flat else (self.game.parent, "")
+            for value in ("0207XX", "02XXXX", "", "0213XX", "02XX01", "0209XX~0301XX", "XXXXXX"):
+                prefix = dev + (f"[{value}]" if value else "")
+                game = parent / (prefix + " Game").lstrip()
+                (game / "GAME_DISC").mkdir(parents=True)
+                (game / "GAME_DISC/main.iso").write_bytes(b"test")
+                issues = self.check_game(game, nukige=flat)
+                expected = [] if value in ("0207XX", "02XXXX", "") else ["release-date"]
+                self.assertEqual([i["code"] for i in issues], expected)
+
     def test_layout_is_read_from_shared_templates(self):
         game = self.root / "A+B/Games/PC/[240229] Title"
         (game / "Files").mkdir(parents=True)
@@ -165,12 +177,26 @@ class AuditTests(unittest.TestCase):
         (self.game / "GAME_FILES/game.exe").write_bytes(b"x")
         self.assertEqual(self.check_game(), [])
 
+    def test_original_discs_belong_outside_game_utilities(self):
+        (self.game / "GAME_UNFOUND.txt").touch()
+        for name in ("PATCH/addon/Disc.mdf", "PATCH/patch.bin", "BONUS/DVD/VIDEO_TS/VTS_01.VOB"):
+            path = self.game / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"sample")
+        self.assertEqual([i["code"] for i in self.check_game()], ["check-supplement-disc"] * 2)
+        (self.game / "SPECIAL").mkdir()
+        (self.game / "SPECIAL/disc.iso").write_bytes(b"sample")
+        self.assertIn("check-placement", {i["code"] for i in self.check_game()})
+        self.assertNotIn("check-placement", {i["code"] for i in self.check_game(box=True)})
+
     def test_minigame_is_separate_from_game_media(self):
         base = self.game / "BONUS/ミニゲーム"
         (base / "Name").mkdir(parents=True)
         (base / "Name/sample.iso").write_bytes(b"x")
         self.assertEqual(self.check_game()[0]["code"], "missing-game-marker")
         (self.game / "GAME_UNFOUND.txt").touch()
+        self.assertEqual([i["code"] for i in self.check_game()], ["check-supplement-disc"])
+        (base / "Name/sample.iso").rename(base / "Name/play.exe")
         self.assertEqual(self.check_game(), [])
         (base / "misplaced.zip").touch()
         self.assertEqual(self.check_game()[0]["code"], "missing-subfolder")

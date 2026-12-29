@@ -10,6 +10,54 @@ from unittest.mock import patch
 
 
 class Boundaries(unittest.TestCase):
+    def test_media_sections_are_complete_or_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            developer = root / "Maker"
+            paths, web = layout()
+            for branch in (paths["audio.main"], *web, paths["otherMedia"]):
+                item = developer / branch / "[240229]「Game」Item"
+                item.mkdir(parents=True)
+                (item / "data.iso").write_bytes(b"x")
+            rows, issues, _ = inventory([root], set())
+            self.assertFalse(issues)
+            self.assertEqual(len(rows), 2 + len(web))
+            (developer / "2. Unknown").mkdir()
+            rows, issues, _ = inventory([root], set())
+            self.assertFalse(rows)
+            self.assertIn("Check media section", issues[0])
+
+    def test_other_media_and_web_groups_are_not_archived_as_one_product(self):
+        paths, web = layout()
+        for section in (paths["otherMedia"], *web):
+            with self.subTest(section=section), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                group = root / "Maker" / section / "Series" / "「First」"
+                group.mkdir(parents=True)
+                (group / "item.iso").write_bytes(b"disc")
+                rows, issues, _ = inventory([root], set())
+                self.assertFalse(rows)
+                self.assertIn("Confirm product boundary", issues[0])
+
+    def test_disc_pair_must_stay_in_one_backup_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            group = root / "Maker" / layout()[0]["otherMedia"]
+            group.mkdir(parents=True)
+            for suffix in ("mdf", "mds"):
+                (group / ("「Disc」." + suffix)).write_bytes(b"data")
+            rows, issues, _ = inventory([root], set())
+            self.assertFalse(rows)
+            self.assertIn("Confirm product boundary", issues[0])
+            album = group / "「Disc」"
+            album.mkdir()
+            for member in group.glob("*.md*"):
+                member.rename(album / member.name)
+            rows, issues, _ = inventory([root], set())
+            self.assertFalse(issues)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(len(rows[0][-1]), 2)
+
     def test_isolated_developers(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

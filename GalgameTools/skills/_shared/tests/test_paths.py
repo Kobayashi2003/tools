@@ -24,7 +24,7 @@ class PathTests(unittest.TestCase):
             self.paths.root("workspace")
         self.paths.env["GALGAME_COLLECTION_ROOT"] = str(self.base)
         self.assertEqual(self.paths.resolve("collection.partial").parent, self.base)
-        self.assertEqual(self.paths.resolve("audioIndex.root").parent, self.base)
+        self.assertEqual(self.paths.resolve("mediaIndex.root").parent, self.base)
         self.paths.env["GALGAME_COLLECTION_ROOT"] = ""
         with self.assertRaises(ValueError):
             self.paths.root("collection")
@@ -35,7 +35,7 @@ class PathTests(unittest.TestCase):
         self.assertEqual(path.name, "[{releaseDateYYMMDD}] {title}")
         self.assertFalse(path.exists())
         self.assertEqual(self.paths.resolve("collection.nukige", base=self.base).parent, self.base)
-        self.assertEqual(self.paths.resolve("audio.placeholder", base=self.base, markerPrefix="",
+        self.assertEqual(self.paths.resolve("media.placeholder", base=self.base, markerPrefix="",
                                             productName="作品", extension="jpg").name, "作品.jpg")
         with self.assertRaises(ValueError):
             self.paths.resolve("audio.main")
@@ -48,6 +48,14 @@ class PathTests(unittest.TestCase):
         self.assertEqual(regular, folder / "1. ゲーム - PC/[011122] Title")
         self.assertEqual(flat, self.base / "[リドルソフト][011122] Title")
 
+    def test_release_date_precision(self):
+        fields = dict(base=self.base, developer="A", title="Game")
+        for key, expected in (("pcGamePathTemplate", "Game"), ("nukige.game", "[A] Game")):
+            self.assertEqual(self.paths.resolve(key, releaseDateYYMMDD="", **fields).name, expected)
+        for value in ("230229", "2400XX", "2413XX", "24XX01", "24XXXX~25XXXX", None):
+            with self.assertRaises(ValueError):
+                self.paths.resolve("nukige.game", releaseDateYYMMDD=value, **fields)
+
     def test_convert_names_once_at_the_storage_boundary(self):
         raw = 'A\\B/C:D*E?F"G<H>I|J\r\n1\r2\n3'
         disk = 'A＼B／C：D＊E？F＂G＜H＞I｜J_1_2_3'
@@ -57,11 +65,11 @@ class PathTests(unittest.TestCase):
         self.assertEqual(self.paths.resolve("pcGamePathTemplate", **fields),
                          self.base / "A／B/1. ゲーム - PC/[260101] X：Y？")
         self.assertEqual(self.paths.resolve("nukige.game", **fields), self.base / "[A／B][260101] X：Y？")
-        self.assertEqual(self.paths.resolve("audio.placeholder", base=self.base,
+        self.assertEqual(self.paths.resolve("media.placeholder", base=self.base,
                                            markerPrefix="## ", productName="A*B", extension="jpg"),
                          self.base / "## A＊B.jpg")
         with self.assertRaises(ValueError):
-            self.paths.resolve("audio.artwork.single", base=self.base, artworkStem="Disc", extension="jpg/other")
+            self.paths.resolve("media.artwork.single", base=self.base, artworkStem="Disc", extension="jpg/other")
 
     def test_box_member_is_one_component_below_the_category(self):
         for key, tail in {
