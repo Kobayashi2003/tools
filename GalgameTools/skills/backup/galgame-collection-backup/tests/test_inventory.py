@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 
 class Boundaries(unittest.TestCase):
-    def test_local_rules_preserve_paths_and_do_not_pack_a_series(self):
+    def test_local_rules_flatten_groups_and_do_not_pack_a_series(self):
         with tempfile.TemporaryDirectory() as tmp:
             local = Path(tmp) / "private"
             root = Path(tmp) / "collection"
@@ -32,8 +32,9 @@ class Boundaries(unittest.TestCase):
             rows, errors, empty, skipped = inventory([root], set(), local=local)
             self.assertEqual((errors, empty), ([], []))
             self.assertEqual(skipped, {Path("Skip"): "excluded", Path("Sample/2. 音声/「Series」/Private"): "excluded"})
-            self.assertEqual({r[2] for r in rows}, {Path("Sample/2. 音声/「Series」/Set (WAV).rar"),
-                                                   Path("Sample/2. 音声/「Series」/[240101] Missing.txt")})
+            self.assertEqual({r[2] for r in rows}, {Path("Sample/メディア/Set (WAV).rar"),
+                                                   Path("Sample/メディア/[未所持][240101] Missing.txt")})
+            self.assertEqual({r[1].parent for r in rows}, {series.relative_to(root)})
 
     def test_media_sections_are_complete_or_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -41,7 +42,7 @@ class Boundaries(unittest.TestCase):
             developer = root / "Maker"
             paths, web = layout()
             for branch in (paths["audio.main"], *web, paths["otherMedia"]):
-                item = developer / branch / "[240229]「Game」Item"
+                item = developer / branch / f"[240229]「Game」{branch.name}"
                 item.mkdir(parents=True)
                 (item / "data.iso").write_bytes(b"x")
             rows, issues, _, _ = inventory([root], set())

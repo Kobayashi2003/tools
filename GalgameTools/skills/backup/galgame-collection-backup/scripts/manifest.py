@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 from inventory import check
 from _shared.scripts.paths import relative
 
@@ -15,16 +16,24 @@ def safe(root, name):
     return p
 
 
-def publish(file, data, name, record, stage, out):
+def history_name(name):
+    path = Path(name)
+    return (Path('.backup/history') / path.parts[0] / uuid4().hex / path.name).as_posix()
+
+
+def publish(file, data, name, record, stage, out, *, retire=None):
     """Keep the previous payload until its replacement and catalog are both installed."""
     pending = check(file.with_suffix('.pending'))
     previous = check(file.with_suffix('.previous'))
     if previous.exists():
         raise ValueError(f'Unfinished backup: {previous}')
     updated = data.copy()
-    for key, old in data.items():
-        if not old.get('historical') and old['source'].casefold() == record['source'].casefold():
-            updated[key] = dict(old, historical=True)
+    if retire:
+        root = file.parents[2]
+        source = safe(root, retire)
+        key = history_name(retire)
+        history = safe(root, key)
+        updated[key] = dict(updated.pop(retire), historical=True)
     updated[name] = record
     # Exclusive creation keeps an interrupted run visible for manual review.
     with ExitStack() as rollback:
@@ -34,6 +43,11 @@ def publish(file, data, name, record, stage, out):
             json.dump(updated, stream, ensure_ascii=False, indent=1)
             stream.flush()
             os.fsync(stream.fileno())
+        if retire:
+            history.parent.mkdir(parents=True)
+            rollback.callback(history.parent.rmdir)
+            source.rename(history)
+            rollback.callback(history.rename, source)
         replacing = name in data and out.exists()
         if replacing:
             out.rename(previous)
@@ -43,9 +57,9 @@ def publish(file, data, name, record, stage, out):
         rollback.callback(out.rename, stage)
         pending.replace(file)
         rollback.pop_all()
-    data.update(updated)
     if replacing:
         previous.unlink()
+    return updated
 
 
 def current(data):

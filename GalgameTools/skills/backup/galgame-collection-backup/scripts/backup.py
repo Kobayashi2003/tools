@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from inventory import inventory, check
+from backup_layout import VERSION, REVIEW
 from _shared.scripts.paths import filename, relative
 from archive import sha, snapshot, rar, extract, package, preflight, check_recovery
 from manifest import safe, publish, current as active_versions
@@ -96,12 +97,23 @@ def process(args, rows, empty, skipped):
                     report('ERROR', name, e)
                     failures += 1
         current = set()
+        active_paths = {rec['source'].casefold(): name for name, rec in active}
         for index, (p, rel, dest, marker, files) in enumerate(items, 1):
             name = dest.as_posix()
             current.add(name)
             try:
                 out = safe(args.target, name)
                 old = data.get(name)
+                prior = active_paths.get(rel.as_posix().casefold())
+                retire = prior if prior != name else None
+                if retire:
+                    if marker and dest.name.startswith(f'[{REVIEW}]'):
+                        raise ValueError('Unresolved marker change. Check --index before replacing a known status')
+                    previous = safe(args.target, retire)
+                    if not previous.is_file() or previous.stat().st_size != data[retire]['bytes']:
+                        raise ValueError(f'Missing or changed previous backup: {retire}')
+                    if args.command == 'run' and sha(previous) != data[retire]['sha256']:
+                        raise ValueError(f'Previous backup SHA-256 mismatch: {retire}')
                 if out.exists() and not old:
                     raise ValueError('Unmanaged destination')
                 state = {f.relative_to(p.parent).as_posix(): [st.st_size, st.st_mtime_ns, None]
@@ -123,7 +135,7 @@ def process(args, rows, empty, skipped):
                 report(f'[{index}/{len(items)}]', action, name)
                 if args.command == 'run':
                     with package(args, p, files, rec, out, old) as stage:
-                        publish(file, data, name, rec, stage, out)
+                        data = publish(file, data, name, rec, stage, out, retire=retire)
                     stats['input_bytes'] += sum(st.st_size for st in files.values())
                     stats['output_bytes'] += rec['bytes']
                 stats[action] += 1
@@ -157,6 +169,8 @@ def main():
     parser.add_argument('command', choices=['estimate','plan','run','verify','restore'])
     parser.add_argument('--target', type=Path)
     parser.add_argument('--source', type=Path, action='append')
+    parser.add_argument('--index', type=Path, action='append', default=[],
+                        help='Local media index JSON for ## markers (repeatable)')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--rar')
     parser.add_argument('--recovery', type=int, default=5, choices=range(1,101), metavar='1..100')
@@ -179,12 +193,15 @@ def main():
             parser.error('--item requires one matching --developer')
     if a.placeholders_only and a.command in ('verify', 'restore'):
         parser.error('--placeholders-only is for scanning or backup')
+    if a.index and a.command in ('verify', 'restore'):
+        parser.error('--index is for scanning or backup')
     if a.command in ('estimate', 'plan', 'run') and not a.source:
         parser.error('Specify --source with the parent directory of the developers')
     roots = [p.resolve(strict=True) for p in (a.source or [])]
     rows, empty, skipped = [], [], {}
     if a.command in ('plan','run','estimate'):
-        rows, errors, empty, skipped = inventory(roots, set(a.developer or []), a.placeholders_only)
+        rows, errors, empty, skipped = inventory(roots, set(a.developer or []), a.placeholders_only,
+                                                 indexes=a.index)
         for path, role in skipped.items():
             report(role.upper(), path)
         for developer in empty:
@@ -193,6 +210,9 @@ def main():
             rows = [r for r in rows if r[1].as_posix() == a.item]
             if not rows and not any(Path(a.item).is_relative_to(path) for path in skipped):
                 errors.append('Missing item: ' + a.item)
+        for _, rel, dest, marker, _ in rows:
+            if marker and dest.name.startswith(f'[{REVIEW}]'):
+                report('REVIEW marker', rel)
         for e in errors:
             report('REVIEW', e)
         report(len(rows),'items,',sum(x[3] for x in rows),'markers,',
@@ -225,11 +245,13 @@ def main():
         a.output = a.output.resolve()
     elif a.output:
         parser.error('--output is for restore only')
-    if a.command in ('restore','verify') and not a.manifests.is_dir():
+    flag = safe(meta, VERSION)
+    if meta.exists() and not (flag.is_file() and a.manifests.is_dir()):
+        parser.error(f'Expected {VERSION} and manifest directory. Check the target layout.')
+    if a.command in ('restore','verify') and not meta.exists():
         parser.error('Manifest directory missing')
     if a.command != 'run' or not rows:
         return process(a, rows, empty, skipped) or int(bool(errors))
-    flag = safe(meta,'collection-v1')
     if not flag.is_file():
         if any(p.name.lower() not in ('$recycle.bin','system volume information') for p in a.target.iterdir()):
             parser.error('First run requires an empty target')

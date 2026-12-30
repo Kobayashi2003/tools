@@ -7,6 +7,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from backup_layout import destination, load_relations
 from _shared.scripts.paths import layout_paths
 from _shared.scripts.collection_rules import RuleBook, SKIP
 from _shared.scripts.collection_files import (
@@ -142,8 +143,9 @@ def format_label(files, item, art):
     return '+'.join(x.upper() for x in labels) + ('+BK' if bk else '')
 
 
-def inventory(roots, selected, only_markers=False, *, local=None):
+def inventory(roots, selected, only_markers=False, *, local=None, indexes=()):
     book = RuleBook(local)
+    relations = load_relations(indexes)
     skipped = {}
     paths, sub = layout()
     groups = {}
@@ -192,13 +194,12 @@ def inventory(roots, selected, only_markers=False, *, local=None):
                         files = dict(walk(p, review=review)) if p.is_dir() else {p: p.stat()}
                         if not files:
                             raise ValueError(f'Empty folder: {p}')
-                        dest = rel
+                        archive_name = None
                         if not marker:
                             label = format_label(files, p, art)
                             stem = p.stem if p.is_file() else p.name
-                            dest = rel.with_name(f'{stem} ({label}).rar')
-                        if len(dest.name.encode('utf-16-le')) > 510:
-                            raise ValueError(f'Name too long: {dest}')
+                            archive_name = f'{stem} ({label}).rar'
+                        dest = destination(rel, paths, relations, archive_name)
                         if str(dest).casefold() in seen:
                             raise ValueError(f'Destination collision: {dest}')
                         seen.add(str(dest).casefold())

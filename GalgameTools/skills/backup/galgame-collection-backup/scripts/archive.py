@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from inventory import members
+from _shared.scripts.paths import relative
 
 
 def preflight(args):
@@ -67,7 +68,8 @@ def rar(args, cmd, *params, cwd=None):
 
 def extract(args, archive, record, folder):
     if record['marker']:
-        shutil.copy2(archive, folder / archive.name)
+        original = Path(relative(record['source'])).name
+        shutil.copy2(archive, folder / original)
     else:
         rar(args, 'x', '-o-', archive, str(folder) + os.sep)
     actual = {p.relative_to(folder).as_posix(): sha(p) for p in members(folder)}

@@ -1,5 +1,6 @@
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,39 @@ from backup import main
 
 
 class RoundTrip(unittest.TestCase):
+    def test_multiple_web_marker_transitions_and_original_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            target, source, restored = base / "backup", base / "source", base / "restored"
+            target.mkdir()
+            script = Path(__file__).resolve().parents[1] / "scripts/backup.py"
+            index = base / "index.json"
+            branch = source / "Sample" / sorted(layout()[1])[0]
+            branch.mkdir(parents=True)
+            entries = []
+            for title in ["[220214]「Game」First", "「Game」Second"]:
+                (branch / f"## {title}.jpg").write_bytes(title.encode())
+                entries.append(dict(title=title, localState="alternate"))
+            index.write_text(json.dumps(dict(company="Sample", entries=entries)), "utf8")
+
+            def call(command, *options, success=True):
+                result = subprocess.run([sys.executable, "-B", "-X", "utf8", script, command,
+                                         "--all", "--target", target, *options], capture_output=True)
+                self.assertEqual(result.returncode, 0 if success else 1, result.stdout + result.stderr)
+                return result.stdout
+
+            call("run", "--source", source)
+            self.assertTrue((target / "Sample/メディア/[要確認][WEB]「Game」First.jpg").is_file())
+            call("run", "--source", source, "--index", index)
+            self.assertTrue((target / "Sample/メディア/[別版有][WEB]「Game」First.jpg").is_file())
+            self.assertEqual(len(list((target / "Sample/メディア").iterdir())), 2)
+            report = call("run", "--source", source, success=False)
+            self.assertIn(b"Unresolved marker change", report)
+            call("verify", "--full")
+            call("restore", "--output", restored)
+            for f in branch.iterdir():
+                self.assertEqual((restored / f.relative_to(source)).read_bytes(), f.read_bytes())
+
     def test_retained_skip_does_not_mask_other_missing_items(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -48,7 +82,7 @@ class RoundTrip(unittest.TestCase):
             report = invoke("plan", 1)
             self.assertEqual(report.count("REVIEW retained"), 1)
             self.assertIn("Other.txt", report)
-            self.assertTrue((target / later.relative_to(source)).exists())
+            self.assertTrue((target / "Sample/メディア/[未所持][240101] Later.txt").exists())
             invoke("verify")
             restored = root / "restored"
             invoke("restore", 0, "--output", str(restored))
@@ -69,7 +103,8 @@ class RoundTrip(unittest.TestCase):
             track.write_bytes(b'sample')
             marker = album.parent / '# [240101] 特典.webp'
             marker.write_bytes(b'marker')
-            archive = dest / rel / '[250101] 作品 (WAV+BK).rar'
+            media = dest / 'Test/メディア'
+            archive = media / '[250101] 作品 (WAV+BK).rar'
             script = Path(__file__).resolve().parents[1] / 'scripts/backup.py'
 
             def run(*args, success=True):
@@ -96,7 +131,7 @@ class RoundTrip(unittest.TestCase):
             self.assertFalse(list(dest.iterdir()))
             run('run')
             self.assertTrue(archive.is_file())
-            self.assertEqual((dest / rel / marker.name).read_bytes(), b'marker')
+            self.assertEqual((media / '[購入済][240101] 特典.webp').read_bytes(), b'marker')
             self.assertIn(b"'skip': 2", run('run'))
             track.write_bytes(b'new content')
             run('run')
@@ -104,15 +139,19 @@ class RoundTrip(unittest.TestCase):
             output = base / 'restored'
             run('restore', '--output', output)
             self.assertEqual((output / track.relative_to(source)).read_bytes(), b'new content')
+            self.assertEqual((output / marker.relative_to(source)).read_bytes(), b'marker')
             run('restore', '--output', output, success=False)
             cue = album / 'track.cue'
             cue.write_bytes(b'cue')
             run('run')
-            self.assertTrue(archive.exists())
+            self.assertFalse(archive.exists())
+            history = list((dest / '.backup/history').rglob('*.rar'))
+            self.assertEqual([f.name for f in history], [archive.name])
+            run('verify', '--full')
             other = base / 'latest'
             run('restore', '--output', other)
             self.assertEqual((other / cue.relative_to(source)).read_bytes(), b'cue')
-            archive = dest / rel / '[250101] 作品 (WAV+CUE+BK).rar'
+            archive = media / '[250101] 作品 (WAV+CUE+BK).rar'
             single = base / 'single'
             run('restore', '--item', 'Test/missing', '--output', single, success=False)
             self.assertFalse(single.exists())
@@ -166,4 +205,4 @@ class RoundTrip(unittest.TestCase):
                 result = execute(command)
                 self.assertIn(b"REVIEW retained", result.stdout)
                 self.assertEqual(result.returncode, 1)
-                self.assertTrue((target / rel).is_file())
+                self.assertTrue((target / 'Sample/メディア/[未所持][240101]「A」.txt').is_file())

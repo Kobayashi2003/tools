@@ -86,7 +86,7 @@ Local-only requests stay offline. The Archive and Media tables list calls betwee
 
 ## Standalone backup
 
-[galgame-collection-backup](backup/galgame-collection-backup/SKILL.md) runs directly on local collections. It has no organizer dependencies. See its guide for CLI usage, RAR requirements, and restore tests.
+[galgame-collection-backup](backup/galgame-collection-backup/SKILL.md) runs directly on local collections. It has no organizer dependencies. Each developer has two flat destinations, `メディア` and `書籍`. The catalog preserves the original paths for restore. See the [backup guide](backup/galgame-collection-backup/references/commands.md) for index inputs, RAR requirements, and restore tests.
 
 ## Shared rules
 
